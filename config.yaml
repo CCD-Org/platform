@@ -36,7 +36,7 @@ jira:
       ready_for_cut: Ready for Cut
       cut: Cut
       deploy_uat: Deploy to UAT
-      in_uat: In UAT
+      in_uat: In UAT Test                  # ta sama nazwa co status zadan (workflow Release w CCD/CCD2 zmieniony 2026-12-05)
       ready_for_prod: Ready for PROD
       done: Done                           # stan koncowy = wydanie Fix Version w Jira
       rolled_back: Rolled back
