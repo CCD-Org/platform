@@ -97,10 +97,13 @@ class Ctx:
 
 
 def scan(ctx: Ctx, commits: list) -> list:
-    prefix, out = ctx.cfg["github"]["bot_commit_prefix"], []
+    """Commity do oceny bramki. Pomija commity bota platformy: z prefiksem [platform] albo autorstwa
+    github.platform_bot_login (np. 'Initial commit' z szablonu przy onboardingu - inaczej blokowalby pierwsze wydanie)."""
+    gc = ctx.cfg["github"]
+    prefix, bot, out = gc["bot_commit_prefix"], gc.get("platform_bot_login", ""), []
     for c in commits:
         msg = first_line(c["commit"]["message"])
-        if msg.startswith(prefix):
+        if msg.startswith(prefix) or (bot and (c.get("author") or {}).get("login") == bot):
             continue
         out.append({"sha": c["sha"], "msg": msg, "keys": keys_in(msg)})
     return out
