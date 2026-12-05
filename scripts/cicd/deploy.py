@@ -21,6 +21,13 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def attestation_cmd(path, owner: str, comp: str, cfg: dict) -> list:
+    """Artefakt z repo komponentu, podpisany przez reusable workflow release-cut z repo platformy
+    (bez --signer-workflow gh wymaga, by podpisujacy workflow byl z repo komponentu)."""
+    signer = f"{owner}/{cfg['github']['platform_repo']}/.github/workflows/release-cut.yml"
+    return ["gh", "attestation", "verify", str(path), "--repo", f"{owner}/{comp}", "--signer-workflow", signer]
+
+
 def download_release(gh: GitHub, comp: str, version: str, workdir: Path):
     rel = gh.release_by_tag(comp, "v" + version)
     if not rel:
@@ -92,7 +99,7 @@ def main() -> None:
         if digest != expected:
             fail(f"digest {digest} != {expected} z Release (artefakt inny niz zbudowany)")
         if env in ("uat", "prod") and cfg["github"].get("verify_attestation", True):
-            r = subprocess.run(["gh", "attestation", "verify", str(path), "--repo", f"{gh.owner}/{comp}"], capture_output=True, text=True)
+            r = subprocess.run(attestation_cmd(path, gh.owner, comp, cfg), capture_output=True, text=True)
             log((r.stdout + r.stderr)[-3000:])
             if r.returncode != 0:
                 fail("weryfikacja attestation nie powiodla sie")
