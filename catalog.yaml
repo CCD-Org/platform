@@ -2,3 +2,5 @@
 components:
 - name: app-api
   team: team-a
+- name: app-web
+  team: team-a
