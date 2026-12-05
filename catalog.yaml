@@ -1,2 +1,4 @@
 # Katalog komponentow - zrodlo prawdy platformy. Uzupelnia onboarding (workflow onboard).
-components: []
+components:
+- name: app-api
+  team: team-a
