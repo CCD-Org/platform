@@ -34,7 +34,7 @@ jira:
     statuses:                              # workflow "CCD Release Workflow v2" (przejscia globalne)
       planning: Planning
       ready_for_cut: Ready for Cut
-      cut: Cut
+      cut: Ready for UAT Deployment        # po odcieciu (galezie release/*, tagi, artefakty); ten sam status co w RM i zadaniach (zamiast Cut, 2026-12-05)
       deploy_uat: Deploy to UAT
       in_uat: In UAT Test                  # ta sama nazwa co status zadan (workflow Release w CCD/CCD2 zmieniony 2026-12-05)
       ready_for_prod: Ready for PROD
