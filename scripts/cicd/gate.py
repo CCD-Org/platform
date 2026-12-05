@@ -97,6 +97,27 @@ class Ctx:
         return self._tags[comp]
 
 
+REVERT_RE = re.compile(r'^Revert "(.+)"(?: \(#\d+\))?$')
+
+
+def drop_reverted(items: list) -> list:
+    """Commit i jego revert znosza sie: bramka nie ocenia zadnego z nich (S3: 'po revercie cut przechodzi').
+    Para po pierwszej linii: 'Revert "<linia oryginalu>"' (format git revert i przycisku Revert w GitHub, opcjonalnie ' (#PR)').
+    Revert dopasowuje najnowszy wczesniejszy commit o tej linii; revert revertu przywraca oryginal (para revertow tez sie znosi)."""
+    out = list(items)
+    for i in range(len(out) - 1, -1, -1):
+        if i >= len(out):
+            continue
+        m = REVERT_RE.match(out[i]["msg"])
+        if not m:
+            continue
+        for j in range(i - 1, -1, -1):
+            if out[j]["msg"] == m.group(1):
+                del out[i], out[j]
+                break
+    return out
+
+
 def scan(ctx: Ctx, commits: list) -> list:
     """Commity do oceny bramki. Pomija commity bota platformy: z prefiksem [platform] albo autorstwa
     github.platform_bot_login (np. 'Initial commit' z szablonu przy onboardingu - inaczej blokowalby pierwsze wydanie)."""
@@ -107,7 +128,7 @@ def scan(ctx: Ctx, commits: list) -> list:
         if msg.startswith(prefix) or (bot and (c.get("author") or {}).get("login") == bot):
             continue
         out.append({"sha": c["sha"], "msg": msg, "keys": keys_in(msg)})
-    return out
+    return drop_reverted(out)
 
 
 def has_fv(ctx: Ctx, items: list, fv: str) -> bool:
