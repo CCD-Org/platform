@@ -231,8 +231,14 @@ def read_version_map(jira: Jira, key: str) -> dict:
 
 
 def write_version_map(jira: Jira, key: str, vmap: dict) -> None:
+    """Jeden komentarz z mapa wersji na Release - aktualizowany w miejscu (cut kolejnych komponentow, patch)."""
     body = json.dumps(vmap, indent=2, ensure_ascii=False)
-    jira.comment(key, f"{MAP_MARKER}\nMapa wersji (komponent -> wersja):\n{{code:json}}\n{body}\n{{code}}")
+    text = f"{MAP_MARKER}\nMapa wersji (komponent -> wersja):\n{{code:json}}\n{body}\n{{code}}"
+    existing = [c for c in jira.comments(key) if MAP_MARKER in (c.get("body") or "")]
+    if existing:
+        jira.update_comment(key, existing[-1]["id"], text)
+    else:
+        jira.comment(key, text)
 
 
 def main() -> None:

@@ -1,20 +1,26 @@
-# Orkiestrator Release: co 5 min odpytuje Jira o Release w statusach akcji (Ready for Cut / Deploy to UAT / Ready for PROD).
+# Orkiestrator Release, uruchamiany z Jira Automation (web request -> workflow_dispatch):
+#   przejscie do Ready for Cut -> action=cut; przyciski Deploy / Rollback na Release -> action=deploy / rollback.
+# Decyzja (UAT czy PROD, co cofnac) wynika ze statusu Release w chwili startu - patrz scripts/cicd/orchestrate.py.
 name: orchestrate
+run-name: "orchestrate ${{ inputs.action }} ${{ inputs.release_key }}"
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       release_key:
-        description: "Klucz Release (puste = wszystkie w statusach akcji)"
-        required: false
-        default: ""
+        description: "Klucz Release w Jira (np. CCD-5)"
+        required: true
+      action:
+        description: "cut | deploy | rollback"
+        type: choice
+        options: [deploy, rollback, cut]
+        required: true
       dry_run:
         description: "Tylko pokaz, co by zrobil"
         type: boolean
         default: false
 concurrency:
-  group: orchestrate
+  # kolejka per Release: podwojne klikniecie czeka i potem nic nie robi (status juz zmieniony); rozne Release nie blokuja sie
+  group: orchestrate-${{ inputs.release_key }}
   cancel-in-progress: false
 jobs:
   orchestrate:
@@ -39,9 +45,9 @@ jobs:
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
           JIRA_PROJECT: ${{ vars.JIRA_PROJECT }}
           RELEASE_KEY: ${{ inputs.release_key }}
+          ACTION: ${{ inputs.action }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS=()
-          if [ -n "$RELEASE_KEY" ]; then ARGS+=(--release "$RELEASE_KEY"); fi
+          ARGS=(--release "$RELEASE_KEY" --action "$ACTION")
           if [ "$DRY_RUN" = "true" ]; then ARGS+=(--dry-run); fi
           python scripts/cicd/orchestrate.py "${ARGS[@]}"

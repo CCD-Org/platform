@@ -31,15 +31,15 @@ jira:
   in_prod: Done
   release:
     issue_type: Release
-    statuses:                              # workflow "CCD Release Workflow v2" (przejscia globalne)
+    # Workflow "CCD Release Workflow v2" (przejscia globalne). Statusy = stan, akcje = przyciski w Jira
+    # (automation -> orchestrate.yml): Ready for Cut (przejscie) -> cut; przycisk Deploy / Rollback.
+    statuses:
       planning: Planning
-      ready_for_cut: Ready for Cut
-      cut: Ready for UAT Deployment        # po odcieciu (galezie release/*, tagi, artefakty); ten sam status co w RM i zadaniach (zamiast Cut, 2026-12-05)
-      deploy_uat: Deploy to UAT
-      in_uat: In UAT Test                  # ta sama nazwa co status zadan (workflow Release w CCD/CCD2 zmieniony 2026-12-05)
-      ready_for_prod: Ready for PROD
-      done: Done                           # stan koncowy = wydanie Fix Version w Jira
-      rolled_back: Rolled Back
+      ready_for_cut: Ready for Cut         # decyzja -> cut (automation na przejsciu)
+      ready_for_uat: Ready for UAT Deployment  # po odcieciu; Deploy -> UAT
+      in_uat: In UAT Test                  # po deployu UAT; Rollback -> UAT do poprzednich wersji, Release -> Ready for UAT Deployment
+      ready_for_prod: Ready for PROD       # decyzja PO (UAT sign-off); Deploy -> PROD
+      done: Done                           # po deployu PROD (FV released); Rollback -> PROD wstecz, Release -> Ready for PROD
 orchestrator:
   timeout_minutes:
     cut: 30
