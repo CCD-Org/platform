@@ -21,7 +21,7 @@ jira:
   allowed_issue_types: [Story, Bug]
   blocked_statuses: [Rejected]             # jira-link odrzuca PR z kluczem zadania w tych statusach
   # Nazwy statusow workflow zadan w projekcie CCD (kolejnosc = postep; bramka wymaga >= ready_for_uat)
-  issue_statuses: [To Do, In Progress, Ready for Test, In Test, Ready For Acceptance, Ready for UAT Deployment, In UAT Test, Ready for PROD, Done]
+  issue_statuses: [To Do, In Progress, Ready for Test, In Test, Ready for Acceptance, Ready for UAT Deployment, In UAT Test, Ready for PROD, Done]
   todo: To Do
   in_progress: In Progress
   ready_to_test: Ready for Test
@@ -39,7 +39,7 @@ jira:
       in_uat: In UAT Test                  # ta sama nazwa co status zadan (workflow Release w CCD/CCD2 zmieniony 2026-12-05)
       ready_for_prod: Ready for PROD
       done: Done                           # stan koncowy = wydanie Fix Version w Jira
-      rolled_back: Rolled back
+      rolled_back: Rolled Back
 orchestrator:
   timeout_minutes:
     cut: 30
