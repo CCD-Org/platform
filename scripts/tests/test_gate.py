@@ -29,6 +29,23 @@ class GateTest(unittest.TestCase):
         ]
         self.assertEqual([i["sha"] for i in gate.scan(ctx, commits)], ["a3", "a4"])
 
+    def test_scan_drops_reverted_pairs(self):
+        ctx = type("C", (), {"cfg": self.cfg})()
+
+        def c(sha, msg):
+            return {"sha": sha, "commit": {"message": msg}, "author": {"login": "dev"}}
+        commits = [
+            c("a1", "CCD-11 app-web: historia incydentow (#4)"),
+            c("a2", "CCD-12 app-web: komunikat przy awarii (#5)"),
+            c("a3", 'Revert "CCD-11 app-web: historia incydentow (#4)" (#6)\n\nThis reverts commit a1.'),
+        ]
+        self.assertEqual([i["sha"] for i in gate.scan(ctx, commits)], ["a2"])
+        # revert revertu przywraca oryginal - para revertow znosi sie, oryginal zostaje ocenany
+        commits.append(c("a4", 'Revert "Revert "CCD-11 app-web: historia incydentow (#4)" (#6)" (#7)'))
+        self.assertEqual([i["sha"] for i in gate.scan(ctx, commits)], ["a1", "a2"])
+        # revert bez pasujacego oryginalu (np. oryginal juz na poprzedniej galezi) jest oceniany normalnie
+        self.assertEqual([i["sha"] for i in gate.scan(ctx, [c("b1", 'Revert "CCD-1 stare (#1)"')])], ["b1"])
+
     def test_release_covers_only_own_components_and_blocks_foreign_keys(self):
         orig_catalog = gate.catalog
         gate.catalog = lambda: [{"name": "app-a", "jira_project": "AB"}, {"name": "app-b", "jira_project": "XY"}]
