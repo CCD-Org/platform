@@ -1,0 +1,47 @@
+# Orkiestrator Release: co 5 min odpytuje Jira o Release w statusach akcji (Ready for Cut / Deploy to UAT / Ready for PROD).
+name: orchestrate
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+    inputs:
+      release_key:
+        description: "Klucz Release (puste = wszystkie w statusach akcji)"
+        required: false
+        default: ""
+      dry_run:
+        description: "Tylko pokaz, co by zrobil"
+        type: boolean
+        default: false
+concurrency:
+  group: orchestrate
+  cancel-in-progress: false
+jobs:
+  orchestrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.PLATFORM_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+          JIRA_USER: ${{ vars.JIRA_USER }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          JIRA_PROJECT: ${{ vars.JIRA_PROJECT }}
+          RELEASE_KEY: ${{ inputs.release_key }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          ARGS=""
+          if [ -n "$RELEASE_KEY" ]; then ARGS="$ARGS --release $RELEASE_KEY"; fi
+          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
+          python scripts/cicd/orchestrate.py $ARGS

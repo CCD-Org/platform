@@ -1,0 +1,44 @@
+# Konfiguracja platformy CI/CD (symulacja). Zmiany przez PR do main - dzialaja od nastepnego uruchomienia.
+github:
+  platform_repo: platform
+  env_state_repo: env-state
+  template_repo: component-template
+  ci_check_context: "ci / checks"          # wymagany check w repo komponentow (job "ci" -> reusable job "checks")
+  platform_check_context: "platform-ci"    # wymagany check w repo platform
+  bot_commit_prefix: "[platform]"          # commity bota pomijane przez bramke
+  prod_reviewers: []                       # loginy GitHub zatwierdzajacych PROD; pusta lista = bez zatwierdzenia
+  prevent_self_review: false               # true = zatwierdzajacy nie moze byc autorem uruchomienia
+  verify_attestation: true                 # weryfikacja attestation artefaktu przy deployu uat/prod
+  release_branches_window: 2               # okno wsparcia: ile ostatnich release/* jest obslugiwanych (N, N+1)
+environments:
+  test: ["main"]
+  uat: ["release/*"]
+  prod: ["release/*"]
+jira:
+  project: CCD                             # mozna nadpisac zmienna JIRA_PROJECT
+  allowed_issue_types: [Story, Bug]
+  # Nazwy statusow workflow zadan w projekcie CCD (kolejnosc = postep; bramka wymaga >= ready_for_uat)
+  issue_statuses: [To Do, In Progress, Ready for Test, In Test, Ready For Acceptance, Ready for UAT Deployment, In UAT Test, Ready for PROD, Done]
+  todo: To Do
+  in_progress: In Progress
+  ready_to_test: Ready for Test
+  ready_for_uat: Ready for UAT Deployment  # akceptacja PO = zgoda na UAT
+  in_uat: In UAT Test
+  ready_for_prod: Ready for PROD           # UAT sign-off
+  in_prod: Done
+  release:
+    issue_type: Release
+    statuses:                              # workflow "CCD Release Workflow v2" (przejscia globalne)
+      planning: Planning
+      ready_for_cut: Ready for Cut
+      cut: Cut
+      deploy_uat: Deploy to UAT
+      in_uat: In UAT
+      ready_for_prod: Ready for PROD
+      done: Done                           # stan koncowy = wydanie Fix Version w Jira
+      rolled_back: Rolled back
+orchestrator:
+  timeout_minutes:
+    cut: 30
+    uat: 30
+    prod: 240                              # obejmuje czekanie na zatwierdzenie w Environment prod

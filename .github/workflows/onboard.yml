@@ -1,0 +1,42 @@
+# Onboarding komponentu: issue z formularza "Nowy komponent" (etykieta onboard) albo uruchomienie reczne.
+name: onboard
+on:
+  issues:
+    types: [opened, labeled]
+  workflow_dispatch:
+    inputs:
+      name: {description: "Nazwa repo komponentu", required: true}
+      team: {description: "Zespol", required: true}
+      depends_on: {description: "Zaleznosci, np. comp-api>=1.0.0,comp-lib", required: false, default: ""}
+concurrency:
+  group: onboard
+  cancel-in-progress: false
+jobs:
+  onboard:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.issue.labels.*.name, 'onboard')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.PLATFORM_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          PLATFORM_APP_ID: ${{ vars.PLATFORM_APP_ID }}
+          JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+          JIRA_USER: ${{ vars.JIRA_USER }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          JIRA_PROJECT: ${{ vars.JIRA_PROJECT }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+          IN_NAME: ${{ inputs.name }}
+          IN_TEAM: ${{ inputs.team }}
+          IN_DEPENDS: ${{ inputs.depends_on }}
+        run: python scripts/cicd/onboard.py create

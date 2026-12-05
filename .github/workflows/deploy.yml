@@ -1,0 +1,37 @@
+# Reusable: (fake) deploy wersji vX.Y.Z z GitHub Release na uat/prod (Environment z regulami) albo rollback.
+name: deploy
+on:
+  workflow_call:
+    inputs:
+      environment: {type: string, required: true}
+      version: {type: string, required: false, default: ""}
+      release_key: {type: string, required: false, default: ""}
+      mode: {type: string, required: false, default: deploy}
+      simulate_failure: {type: string, required: false, default: "false"}
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/platform
+          ref: main
+          path: .platform
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r .platform/requirements.txt
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.PLATFORM_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - name: Deploy + smoke
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: >
+          python .platform/scripts/cicd/deploy.py --env "${{ inputs.environment }}" --component "${GITHUB_REPOSITORY#*/}"
+          --version "${{ inputs.version }}" --mode "${{ inputs.mode }}" --release-key "${{ inputs.release_key }}"
+          --simulate-failure "${{ inputs.simulate_failure }}"

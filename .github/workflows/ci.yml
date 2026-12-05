@@ -1,0 +1,41 @@
+# Reusable: CI na PR w repo komponentu (wymagany check "ci / checks").
+name: ci
+on:
+  workflow_call:
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/platform
+          ref: main
+          path: .platform
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r .platform/requirements.txt
+      - name: jira-link (tytul PR -> Story/Bug)
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+          JIRA_USER: ${{ vars.JIRA_USER }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: python .platform/scripts/cicd/jira_link.py --title "$PR_TITLE" --author "$PR_AUTHOR"
+      - name: testy komponentu
+        run: |
+          if [ -d tests ]; then python -m unittest discover -s tests -v; else echo "brak katalogu tests"; fi
+      - name: migracje
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: python .platform/scripts/cicd/migrations.py check --labels "$LABELS" --base "origin/$BASE_REF"
+      - name: kontrakty (dostawca)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python .platform/scripts/cicd/contracts.py verify-provider --repo "${GITHUB_REPOSITORY#*/}"

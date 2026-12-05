@@ -1,0 +1,23 @@
+name: Nowy komponent
+description: Onboarding nowego komponentu (repo) na platforme CI/CD
+title: "Onboarding: <nazwa>"
+labels: [onboard]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: Nazwa komponentu
+      description: "Nazwa repo: male litery, cyfry i '-', np. comp-api"
+    validations:
+      required: true
+  - type: input
+    id: team
+    attributes:
+      label: Zespol
+    validations:
+      required: true
+  - type: textarea
+    id: depends
+    attributes:
+      label: Zaleznosci
+      description: "Jedna na linie: komponent albo komponent>=MAJOR.MINOR.PATCH, np. comp-api>=1.0.0"

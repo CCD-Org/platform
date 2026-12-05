@@ -1,0 +1,58 @@
+# Reusable: odciecie release/X.Y (mode=cut) albo patch na istniejacej release/X.Y (mode=patch);
+# build jednego artefaktu, attestation, tag + GitHub Release; po cut bump VERSION na main.
+name: release-cut
+on:
+  workflow_call:
+    inputs:
+      mode: {type: string, required: true}
+      branch: {type: string, required: true}
+      sha: {type: string, required: true}
+      version: {type: string, required: true}
+      fv: {type: string, required: true}
+      release_key: {type: string, required: true}
+      correlation_id: {type: string, required: true}
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    steps:
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.PLATFORM_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.sha }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token }}
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/platform
+          ref: main
+          path: .platform
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r .platform/requirements.txt
+      - name: Galaz release
+        if: inputs.mode == 'cut'
+        run: git push origin "${{ inputs.sha }}:refs/heads/${{ inputs.branch }}"
+      - id: build
+        run: python .platform/scripts/cicd/build.py --version "${{ inputs.version }}" --out dist
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*.tgz
+      - name: Tag + GitHub Release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          python .platform/scripts/cicd/release_notes.py --version "${{ inputs.version }}" --sha "${{ inputs.sha }}" \
+            --fv "${{ inputs.fv }}" --release-key "${{ inputs.release_key }}" --correlation "${{ inputs.correlation_id }}" > notes.md
+          gh release create "v${{ inputs.version }}" dist/* --repo "$GITHUB_REPOSITORY" --target "${{ inputs.sha }}" \
+            --title "v${{ inputs.version }}" --notes-file notes.md
+      - name: Bump VERSION na main
+        if: inputs.mode == 'cut'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: python .platform/scripts/cicd/bump_version.py --repo "${GITHUB_REPOSITORY#*/}" --version "${{ inputs.version }}"

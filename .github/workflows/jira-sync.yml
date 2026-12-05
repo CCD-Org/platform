@@ -1,0 +1,30 @@
+# Reusable: PR otwarty -> In Progress; PR zmergowany -> komponent Jira dopisany do zadania.
+name: jira-sync
+on:
+  workflow_call:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      PR_TITLE: ${{ github.event.pull_request.title }}
+      JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+      JIRA_USER: ${{ vars.JIRA_USER }}
+      JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/platform
+          ref: main
+          path: .platform
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r .platform/requirements.txt
+      - name: In Progress
+        if: github.event.action == 'opened' || github.event.action == 'reopened'
+        run: python .platform/scripts/cicd/jira_sync.py pr-opened --title "$PR_TITLE"
+      - name: Komponent Jira
+        if: github.event.action == 'closed' && github.event.pull_request.merged == true
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: python .platform/scripts/cicd/jira_sync.py pr-merged --title "$PR_TITLE" --repo "${GITHUB_REPOSITORY#*/}" --base "$BASE_REF"
