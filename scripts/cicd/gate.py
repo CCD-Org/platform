@@ -14,8 +14,8 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import env_state  # noqa: E402
-from common import (GitHub, Jira, catalog, component_deps, config, first_line, fix_versions,  # noqa: E402
-                    jira_project, keys_in, parse_semver, version_ge)
+from common import (GitHub, Jira, catalog, component_deps, component_project, config, first_line,  # noqa: E402
+                    fix_versions, key_project, keys_in, parse_semver, version_ge)
 
 MAP_MARKER = "[platform:version-map]"
 OK_KINDS = ("ok", "flag")
@@ -23,6 +23,7 @@ KIND_GROUP = {
     "not_ready": "Niegotowe (dokoncz albo revert na main)",
     "out_of_scope": "Spoza zakresu FV (revert, flaga albo dopisanie do FV)",
     "missing": "Techniczne", "wrong_type": "Techniczne", "no_key": "Techniczne", "dependency": "Techniczne",
+    "foreign_project": "Techniczne",
 }
 
 
@@ -153,13 +154,17 @@ def evaluate(ctx: Ctx, release_key: str) -> dict:
     if len(fvs) != 1:
         raise RuntimeError(f"Release {release_key} musi miec dokladnie jedna Fix Version (ma: {fvs or 'brak'})")
     fv = fvs[0]
+    project = key_project(release_key)
     manual = [c["name"] for c in rel["fields"].get("components") or []]
     vmap = read_version_map(ctx.jira, release_key)
-    names = [c["name"] for c in catalog()]
-    rep = {"release": release_key, "fv": fv, "components": {}, "blockers": [], "warnings": []}
+    owners = {c["name"]: component_project(c) for c in catalog()}
+    names = [n for n, p in owners.items() if p == project]   # Release wydaje tylko komponenty swojego zespolu
+    rep = {"release": release_key, "project": project, "fv": fv, "components": {}, "blockers": [], "warnings": []}
     for m in manual:
-        if m not in names:
+        if m not in owners:
             rep["warnings"].append(f"komponent {m} z pola Components nie jest w katalogu platformy")
+        elif owners[m] != project:
+            rep["warnings"].append(f"komponent {m} nalezy do projektu {owners[m]} - pominiety (wydaje go Release z {owners[m]})")
     for comp in names:
         plan = plan_component(ctx, comp, fv, vmap.get(comp), manual)
         if not plan:
@@ -173,6 +178,10 @@ def evaluate(ctx: Ctx, release_key: str) -> dict:
                 rep["blockers"].append(_blocker(comp, it, None, "no_key", "commit bez klucza Jira"))
                 continue
             for k in it["keys"]:
+                if key_project(k) != project:
+                    rep["blockers"].append(_blocker(comp, it, k, "foreign_project",
+                                                    f"zadanie z projektu {key_project(k)}, komponent nalezy do {project}"))
+                    continue
                 if k not in plan["keys"]:
                     plan["keys"].append(k)
                 kind, detail = classify(ctx.issue(k), fv, ctx.cfg, flags)
@@ -190,7 +199,7 @@ def evaluate(ctx: Ctx, release_key: str) -> dict:
         rep["blockers"].append(_blocker("-", None, None, "no_key", "brak komponentow z commitami zadan tej FV"))
     seen = {k for p in rep["components"].values() for k in p.get("keys", [])}
     types = ", ".join(ctx.cfg["jira"]["allowed_issue_types"])
-    for i in ctx.jira.search(f'project = "{jira_project()}" AND fixVersion = "{fv}" AND issuetype in ({types})', "summary,status"):
+    for i in ctx.jira.search(f'project = "{project}" AND fixVersion = "{fv}" AND issuetype in ({types})', "summary,status"):
         if i["key"] not in seen:
             rep["warnings"].append(f"{i['key']} ({i['fields']['status']['name']}) ma FV {fv}, ale nie ma commitow w zadnym komponencie")
     return rep

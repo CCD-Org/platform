@@ -49,7 +49,23 @@ def catalog() -> list:
 
 
 def jira_project() -> str:
+    """Domyslny projekt Jira (onboarding bez wskazanego projektu, komponenty z katalogu bez jira_project)."""
     return os.environ.get("JIRA_PROJECT") or config()["jira"]["project"]
+
+
+def key_project(key: str) -> str:
+    """CCD2-14 -> CCD2."""
+    return key.rsplit("-", 1)[0]
+
+
+def component_project(entry: dict) -> str:
+    """Projekt Jira (zespol), do ktorego nalezy komponent - jedyny, ktorego Release go wydaje."""
+    return entry.get("jira_project") or jira_project()
+
+
+def owner_of(comp: str):
+    """Projekt Jira komponentu z katalogu albo None, gdy komponentu nie ma w katalogu."""
+    return next((component_project(c) for c in catalog() if c["name"] == comp), None)
 
 
 def now_iso() -> str:
@@ -341,6 +357,15 @@ class Jira:
 
     def comments(self, key: str) -> list:
         return (self.req("GET", f"/rest/api/2/issue/{key}/comment?maxResults=1000") or {}).get("comments") or []
+
+    def get_project(self, key: str):
+        """Projekt Jira po kluczu (np. CCD2) albo None, gdy nie istnieje."""
+        try:
+            return self.req("GET", f"/rest/api/2/project/{key}")
+        except HttpError as e:
+            if e.status == 404:
+                return None
+            raise
 
     def ensure_component(self, project: str, name: str) -> None:
         comps = self.req("GET", f"/rest/api/2/project/{project}/components") or []

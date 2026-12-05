@@ -26,6 +26,19 @@ def run(title, author="dev"):
     return jira_link.evaluate(title, author, CFG, ISSUES.get)
 
 
+class JiraLinkProjectTest(unittest.TestCase):
+    def test_key_from_other_team_rejected(self):
+        issues = {"CCD-1": issue(), "CCD2-7": issue()}
+        skip, errors, ok = jira_link.evaluate("CCD2-7 zmiana", "dev", CFG, issues.get, "CCD")
+        self.assertEqual(len(errors), 1)
+        self.assertIn("projektu CCD2", errors[0])
+        skip, errors, ok = jira_link.evaluate("CCD-1 zmiana", "dev", CFG, issues.get, "CCD")
+        self.assertEqual(errors, [])
+        # CCD2 nie jest prefiksem CCD (ani odwrotnie)
+        skip, errors, ok = jira_link.evaluate("CCD-1 zmiana", "dev", CFG, issues.get, "CCD2")
+        self.assertEqual(len(errors), 1)
+
+
 class JiraLinkTest(unittest.TestCase):
     def test_ok(self):
         self.assertEqual(run("CCD-1 Opis")[1], [])

@@ -145,16 +145,17 @@ def configure_placeholders(gh: GitHub, repo: str, values: dict) -> None:
     log(f"{repo}: placeholdery podmienione w {len(entries)} plikach")
 
 
-def add_to_catalog(gh: GitHub, name: str, team: str) -> None:
+def add_to_catalog(gh: GitHub, name: str, team: str, project: str) -> None:
     gc = config()["github"]
     text, sha = gh.get_file(gc["platform_repo"], "catalog.yaml", "main")
     data = yaml.safe_load(text or "") or {}
     comps = data.get("components") or []
     if any(c.get("name") == name for c in comps):
         return
-    comps.append({"name": name, "team": team})
+    comps.append({"name": name, "team": team, "jira_project": project})
     data["components"] = comps
-    header = "# Katalog komponentow - zrodlo prawdy platformy. Uzupelnia onboarding (workflow onboard).\n"
+    header = ("# Katalog komponentow - zrodlo prawdy platformy. Uzupelnia onboarding (workflow onboard).\n"
+              "# jira_project = zespol-wlasciciel: tylko Release z tego projektu wydaje komponent, PR-y tylko z kluczami tego projektu.\n")
     gh.put_file(gc["platform_repo"], "catalog.yaml", header + yaml.safe_dump(data, sort_keys=False, allow_unicode=True),
                 f"{gc['bot_commit_prefix']} catalog: dodano {name}", sha=sha)
     log(f"catalog.yaml: dodano {name}")
@@ -166,8 +167,12 @@ def create() -> None:
     name = (body.get("Nazwa komponentu") or os.environ.get("IN_NAME") or "").strip()
     team = (body.get("Zespol") or os.environ.get("IN_TEAM") or "").strip()
     deps = parse_depends(body.get("Zaleznosci") or os.environ.get("IN_DEPENDS") or "")
+    project = (body.get("Projekt Jira") or os.environ.get("IN_PROJECT") or "").strip().upper() or jira_project()
     issue = os.environ.get("ISSUE_NUMBER") or ""
     err = name_error(name)
+    jira = Jira()
+    if not err and jira.get_project(project) is None:
+        err = f"projekt Jira {project} nie istnieje (pole 'Projekt Jira' = zespol-wlasciciel komponentu)"
     if err:
         if issue:
             gh.comment_issue(gc["platform_repo"], issue, f"Onboarding odrzucony: {err}. Popraw nazwe w tresci issue i dodaj ponownie etykiete `onboard`.")
@@ -191,14 +196,14 @@ def create() -> None:
         gh.req("PATCH", f"{gh.repo(name)}/code-scanning/default-setup", {"state": "configured"})
     except HttpError as e:
         log(f"::warning::CodeQL default setup nie wlaczony ({e.status})")
-    Jira().ensure_component(jira_project(), name)
-    add_to_catalog(gh, name, team)
+    jira.ensure_component(project, name)
+    add_to_catalog(gh, name, team, project)
     if issue:
         gh.comment_issue(gc["platform_repo"], issue, (
             f"Komponent **{name}** gotowy: https://github.com/{gh.owner}/{name}\n\n"
             "- [x] repo z szablonu (publiczne), placeholdery\n- [x] squash merge, topic `platform-component`\n"
             "- [x] rulesets `platform-main`, `platform-release`\n- [x] environments test / uat / prod\n"
-            "- [x] komponent Jira\n- [x] wpis w `catalog.yaml`\n\nPierwszy merge do `main` wdrozy komponent na TEST."))
+            f"- [x] komponent Jira w projekcie {project}\n- [x] wpis w `catalog.yaml` (wlasciciel: {project})\n\nPierwszy merge do `main` wdrozy komponent na TEST."))
         gh.req("PATCH", f"{gh.repo(gc['platform_repo'])}/issues/{issue}", {"state": "closed"})
 
 

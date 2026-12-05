@@ -7,6 +7,7 @@ on:
     inputs:
       name: {description: "Nazwa repo komponentu (prefiks app-, np. app-api)", required: true}
       team: {description: "Zespol", required: true}
+      jira_project: {description: "Projekt Jira zespolu-wlasciciela (np. CCD, CCD2); puste = JIRA_PROJECT", required: false, default: ""}
       depends_on: {description: "Zaleznosci, np. app-api>=1.0.0,app-lib", required: false, default: ""}
 concurrency:
   group: onboard
@@ -38,5 +39,6 @@ jobs:
           ISSUE_BODY: ${{ github.event.issue.body }}
           IN_NAME: ${{ inputs.name }}
           IN_TEAM: ${{ inputs.team }}
+          IN_PROJECT: ${{ inputs.jira_project }}
           IN_DEPENDS: ${{ inputs.depends_on }}
         run: python scripts/cicd/onboard.py create
