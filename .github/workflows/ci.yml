@@ -26,7 +26,7 @@ jobs:
           JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
           JIRA_USER: ${{ vars.JIRA_USER }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
-        run: python .platform/scripts/cicd/jira_link.py --title "$PR_TITLE" --author "$PR_AUTHOR"
+        run: python .platform/scripts/cicd/jira_link.py --title "$PR_TITLE" --author "$PR_AUTHOR" --repo "${GITHUB_REPOSITORY#*/}"
       - name: testy komponentu
         run: |
           if [ -d tests ]; then python -m unittest discover -s tests -v; else echo "brak katalogu tests"; fi

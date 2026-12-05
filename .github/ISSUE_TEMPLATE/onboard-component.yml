@@ -16,6 +16,13 @@ body:
       label: Zespol
     validations:
       required: true
+  - type: input
+    id: jira_project
+    attributes:
+      label: Projekt Jira
+      description: "Klucz projektu Jira zespolu-wlasciciela (np. CCD, CCD2). Tylko Release z tego projektu wydaje komponent, PR-y tylko z kluczami tego projektu."
+    validations:
+      required: true
   - type: textarea
     id: depends
     attributes:

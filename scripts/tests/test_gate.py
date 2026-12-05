@@ -29,6 +29,31 @@ class GateTest(unittest.TestCase):
         ]
         self.assertEqual([i["sha"] for i in gate.scan(ctx, commits)], ["a3", "a4"])
 
+    def test_release_covers_only_own_components_and_blocks_foreign_keys(self):
+        orig_catalog = gate.catalog
+        gate.catalog = lambda: [{"name": "app-a", "jira_project": "AB"}, {"name": "app-b", "jira_project": "XY"}]
+        seen = []
+        try:
+            rel = {"key": "AB-9", "fields": {"fixVersions": [{"name": "R1"}], "components": []}}
+            jira = type("J", (), {"issue": lambda s, k, f="": rel if k == "AB-9" else issue(k),
+                                  "search": lambda s, q, f="": [], "comments": lambda s, k: []})()
+            ctx = gate.Ctx(type("G", (), {"get_file": lambda s, *a: (None, None)})(), jira, self.cfg)
+
+            def plan(c, comp, fv, mapped, manual):
+                seen.append(comp)
+                return {"mode": "cut", "branch": "release/0.1", "version": "0.1.0", "sha": "s",
+                        "items": [{"sha": "s1", "msg": "AB-1 ok", "keys": ["AB-1"]},
+                                  {"sha": "s2", "msg": "XY-3 obcy", "keys": ["XY-3"]}]}
+            orig_plan, orig_deps = gate.plan_component, gate.component_deps
+            gate.plan_component, gate.component_deps = plan, lambda *a: []
+            rep = gate.evaluate(ctx, "AB-9")
+        finally:
+            gate.catalog = orig_catalog
+            gate.plan_component, gate.component_deps = orig_plan, orig_deps
+        self.assertEqual(seen, ["app-a"])                       # app-b nalezy do XY
+        self.assertEqual(rep["components"]["app-a"]["keys"], ["AB-1"])
+        self.assertEqual([(b["key"], b["kind"]) for b in rep["blockers"]], [("XY-3", "foreign_project")])
+
     def test_classify(self):
         c = self.cfg
         self.assertEqual(gate.classify(issue("A-1"), "R1", c, {})[0], "ok")

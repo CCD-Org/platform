@@ -21,7 +21,7 @@ import traceback
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import env_state  # noqa: E402
 import gate  # noqa: E402
-from common import GitHub, Jira, component_deps, config, fix_versions, jira_project, log, run_url, topo_sort  # noqa: E402
+from common import GitHub, Jira, component_deps, config, fix_versions, key_project, log, run_url, topo_sort  # noqa: E402
 
 ACTIONS = ("cut", "deploy", "rollback")
 
@@ -194,14 +194,15 @@ class Orchestrator:
             done.append(comp)
         return True
 
-    def fv_issues(self, fv: str) -> list:
+    def fv_issues(self, project: str, fv: str) -> list:
+        """Zadania FV w projekcie Release (ta sama nazwa FV istnieje w kazdym projekcie zespolu)."""
         types = ", ".join(self.jc["allowed_issue_types"])
-        return self.jira.search(f'project = "{jira_project()}" AND fixVersion = "{fv}" AND issuetype in ({types})', "summary,status,issuetype")
+        return self.jira.search(f'project = "{project}" AND fixVersion = "{fv}" AND issuetype in ({types})', "summary,status,issuetype")
 
-    def release_issues(self, fv: str, vmap: dict) -> list:
+    def release_issues(self, project: str, fv: str, vmap: dict) -> list:
         """Zadania wydania: z commitow komponentow (mapa wersji); dla starszych map - wszystkie z Fix Version."""
         keys = component_keys(vmap)
-        issues = self.fv_issues(fv)
+        issues = self.fv_issues(project, fv)
         return [i for i in issues if i["key"] in keys] if keys else issues
 
     def move_forward(self, issues: list, frm: str, to: str) -> list:
@@ -215,7 +216,7 @@ class Orchestrator:
     def do_deploy(self, rel, env: str) -> None:
         key, fv = rel["key"], self.fv(rel)
         vmap = self.vmap(key)
-        issues = self.release_issues(fv, vmap)
+        issues = self.release_issues(key_project(key), fv, vmap)
         if env == "prod":
             ok = {self.jc["ready_for_prod"], self.jc["in_prod"]}
             notready = [f"{i['key']} ({i['fields']['status']['name']})" for i in issues if i["fields"]["status"]["name"] not in ok]
@@ -234,7 +235,7 @@ class Orchestrator:
         else:
             self.move_forward(issues, self.jc["ready_for_prod"], self.jc["in_prod"])
             if not self.dry:
-                self.jira.release_version(jira_project(), fv)
+                self.jira.release_version(key_project(key), fv)
             self.comment(key, self.evidence(fv, vmap, issues))
             self.transition(key, self.rs["done"])
 
@@ -251,7 +252,7 @@ class Orchestrator:
             return
         back = self.rs["ready_for_uat"] if env == "uat" else self.rs["ready_for_prod"]
         if env == "prod" and not self.dry:
-            self.jira.unrelease_version(jira_project(), self.fv(rel))
+            self.jira.unrelease_version(key_project(key), self.fv(rel))
         self.comment(key, f"[platform] Rollback {env.upper()} OK: {summary}. Release -> {back} (zadania bez zmian).")
         self.transition(key, back)
 

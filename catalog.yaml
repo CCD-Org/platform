@@ -1,6 +1,9 @@
 # Katalog komponentow - zrodlo prawdy platformy. Uzupelnia onboarding (workflow onboard).
+# jira_project = zespol-wlasciciel: tylko Release z tego projektu wydaje komponent, PR-y tylko z kluczami tego projektu.
 components:
 - name: app-api
   team: team-a
+  jira_project: CCD
 - name: app-web
   team: team-a
+  jira_project: CCD
