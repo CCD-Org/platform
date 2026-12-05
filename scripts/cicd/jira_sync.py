@@ -9,10 +9,18 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import GitHub, Jira, catalog, config, first_line, keys_in, log  # noqa: E402
 
 
+def eligible(issue, jc) -> bool:
+    """Tylko zadania, ktore moga przejsc przez merge (Story/Bug) - spojnie z checkiem jira-link."""
+    return bool(issue) and issue["fields"]["issuetype"]["name"] in jc["allowed_issue_types"]
+
+
 def pr_opened(a, jira, jc):
     for k in keys_in(a.title):
-        issue = jira.issue(k, "status")
-        if issue and issue["fields"]["status"]["name"] == jc["todo"]:
+        issue = jira.issue(k, "issuetype,status")
+        if not eligible(issue, jc):
+            log(f"{k}: pomijam (brak zadania albo typ spoza {', '.join(jc['allowed_issue_types'])})")
+            continue
+        if issue["fields"]["status"]["name"] == jc["todo"]:
             jira.transition_to(k, jc["in_progress"])
 
 
@@ -35,8 +43,8 @@ def test_deployed(a, jira, jc):
             if k not in keys:
                 keys.append(k)
     for k in keys:
-        issue = jira.issue(k, "status")
-        if issue and issue["fields"]["status"]["name"] in (jc["todo"], jc["in_progress"]):
+        issue = jira.issue(k, "issuetype,status")
+        if eligible(issue, jc) and issue["fields"]["status"]["name"] in (jc["todo"], jc["in_progress"]):
             try:
                 jira.transition_to(k, jc["ready_to_test"])
             except RuntimeError as e:  # workflow nie ma przejscia z tego statusu - deploy TEST nie moze przez to failowac

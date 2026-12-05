@@ -18,6 +18,17 @@ def issue(key, itype="Story", status=JC["ready_for_uat"], fvs=("R1",), labels=()
 class GateTest(unittest.TestCase):
     cfg = config()
 
+    def test_scan_skips_platform_bot(self):
+        bot = self.cfg["github"]["platform_bot_login"]
+        ctx = type("C", (), {"cfg": self.cfg})()
+        commits = [
+            {"sha": "a1", "commit": {"message": "Initial commit"}, "author": {"login": bot}},
+            {"sha": "a2", "commit": {"message": "[platform] onboarding: konfiguracja"}, "author": {"login": bot}},
+            {"sha": "a3", "commit": {"message": "CCD-4 Opis (#4)"}, "author": {"login": "dev"}},
+            {"sha": "a4", "commit": {"message": "bez klucza"}, "author": None},
+        ]
+        self.assertEqual([i["sha"] for i in gate.scan(ctx, commits)], ["a3", "a4"])
+
     def test_classify(self):
         c = self.cfg
         self.assertEqual(gate.classify(issue("A-1"), "R1", c, {})[0], "ok")
