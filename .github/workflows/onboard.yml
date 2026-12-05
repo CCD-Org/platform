@@ -5,9 +5,9 @@ on:
     types: [opened, labeled]
   workflow_dispatch:
     inputs:
-      name: {description: "Nazwa repo komponentu", required: true}
+      name: {description: "Nazwa repo komponentu (prefiks app-, np. app-api)", required: true}
       team: {description: "Zespol", required: true}
-      depends_on: {description: "Zaleznosci, np. comp-api>=1.0.0,comp-lib", required: false, default: ""}
+      depends_on: {description: "Zaleznosci, np. app-api>=1.0.0,app-lib", required: false, default: ""}
 concurrency:
   group: onboard
   cancel-in-progress: false

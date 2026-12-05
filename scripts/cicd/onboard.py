@@ -23,6 +23,16 @@ NAME_RE = re.compile(r"^[a-z][a-z0-9-]{2,39}$")
 TEXT_EXT = (".yml", ".yaml", ".md", ".json", ".txt", ".py", ".sql")
 
 
+def name_error(name: str) -> str:
+    """Pusty string = nazwa poprawna. Komponenty musza miec prefiks z config.yaml (github.component_prefix)."""
+    prefix = config()["github"].get("component_prefix", "")
+    if not NAME_RE.match(name):
+        return f"nieprawidlowa nazwa komponentu {name!r} (male litery, cyfry, '-', 3-40 znakow)"
+    if prefix and (not name.startswith(prefix) or len(name) <= len(prefix)):
+        return f"nazwa komponentu {name!r} musi zaczynac sie od '{prefix}' (np. {prefix}api) - odroznienie od repo platformy"
+    return ""
+
+
 def parse_issue_body(body: str) -> dict:
     fields, cur = {}, None
     for line in (body or "").splitlines():
@@ -157,8 +167,11 @@ def create() -> None:
     team = (body.get("Zespol") or os.environ.get("IN_TEAM") or "").strip()
     deps = parse_depends(body.get("Zaleznosci") or os.environ.get("IN_DEPENDS") or "")
     issue = os.environ.get("ISSUE_NUMBER") or ""
-    if not NAME_RE.match(name):
-        fail(f"nieprawidlowa nazwa komponentu {name!r} (male litery, cyfry, '-', 3-40 znakow)")
+    err = name_error(name)
+    if err:
+        if issue:
+            gh.comment_issue(gc["platform_repo"], issue, f"Onboarding odrzucony: {err}. Popraw nazwe w tresci issue i dodaj ponownie etykiete `onboard`.")
+        fail(err)
     if not team:
         fail("brak zespolu")
     if gh.exists(name):

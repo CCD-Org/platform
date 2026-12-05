@@ -7,7 +7,7 @@ body:
     id: name
     attributes:
       label: Nazwa komponentu
-      description: "Nazwa repo: male litery, cyfry i '-', np. comp-api"
+      description: "Nazwa repo z prefiksem app- (male litery, cyfry i '-'), np. app-api"
     validations:
       required: true
   - type: input
@@ -20,4 +20,4 @@ body:
     id: depends
     attributes:
       label: Zaleznosci
-      description: "Jedna na linie: komponent albo komponent>=MAJOR.MINOR.PATCH, np. comp-api>=1.0.0"
+      description: "Jedna na linie: komponent albo komponent>=MAJOR.MINOR.PATCH, np. app-api>=1.0.0"
