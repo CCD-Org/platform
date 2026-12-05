@@ -3,6 +3,7 @@ github:
   platform_repo: platform
   env_state_repo: env-state
   template_repo: component-template
+  component_prefix: "app-"                 # repo komponentow musza zaczynac sie od tego prefiksu (odroznienie od repo platformy)
   ci_check_context: "ci / checks"          # wymagany check w repo komponentow (job "ci" -> reusable job "checks")
   platform_check_context: "platform-ci"    # wymagany check w repo platform
   bot_commit_prefix: "[platform]"          # commity bota pomijane przez bramke
