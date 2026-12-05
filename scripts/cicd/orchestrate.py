@@ -19,6 +19,7 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import deps_table  # noqa: E402
 import env_state  # noqa: E402
 import gate  # noqa: E402
 from common import GitHub, Jira, component_deps, config, fix_versions, key_project, log, run_url, topo_sort  # noqa: E402
@@ -94,6 +95,19 @@ class Orchestrator:
             if kind == "cut":   # zostawienie w Ready for Cut nic nie da - decyzja wraca do Planning
                 self.jira.transition_to(key, self.rs["planning"])
             raise SystemExit(1)
+        finally:
+            self.refresh_deps(key, kind)
+
+    def refresh_deps(self, key: str, kind: str) -> None:
+        """Tabela zaleznosci po akcji: ten Release; po deploy/rollback tez pozostale otwarte (zmienil sie UAT/PROD).
+        Nigdy nie przerywa akcji."""
+        try:
+            if self.dry or not self.jc["release"].get("deps_field"):
+                return
+            others = deps_table.open_releases(self.jira, self.cfg, skip=[key]) if kind != "cut" else []
+            deps_table.refresh_safe(gate.Ctx(self.gh, self.jira, self.cfg), [key] + others)
+        except Exception as e:  # noqa: BLE001
+            log(f"::warning::tabela zaleznosci: {e}")
 
     def comment(self, key: str, text: str) -> None:
         if self.dry:

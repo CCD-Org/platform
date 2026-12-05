@@ -404,6 +404,26 @@ class Jira:
                 self.req("PUT", f"/rest/api/2/version/{v['id']}", {"released": False})
                 log(f"Jira: wersja {name} z powrotem unreleased (rollback PROD)")
 
+    def field_id(self, name: str):
+        """Id pola po nazwie (np. 'Zależności' -> customfield_10067) albo None."""
+        if not hasattr(self, "_fields"):
+            self._fields = {f["name"]: f["id"] for f in self.req("GET", "/rest/api/2/field") or []}
+        return self._fields.get(name)
+
+    def set_field(self, key: str, name: str, value) -> None:
+        """Ustawia pole po nazwie, bez powiadomien (pole platformy, np. tabela zaleznosci)."""
+        fid = self.field_id(name)
+        if not fid:
+            raise RuntimeError(f"brak pola '{name}' w Jira (scripts/jira_deps_field.py w repo symulacji je tworzy)")
+        body = {"fields": {fid: value}}
+        try:
+            self.req("PUT", f"/rest/api/2/issue/{key}?notifyUsers=false", body)
+        except HttpError as e:
+            if e.status in (400, 403):   # notifyUsers=false wymaga uprawnien admina - ponow z powiadomieniem
+                self.req("PUT", f"/rest/api/2/issue/{key}", body)
+            else:
+                raise
+
     def update_comment(self, key: str, comment_id: str, text: str) -> None:
         self.req("PUT", f"/rest/api/2/issue/{key}/comment/{comment_id}", {"body": text})
 

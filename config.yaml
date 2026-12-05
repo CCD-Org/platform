@@ -31,6 +31,7 @@ jira:
   in_prod: Done
   release:
     issue_type: Release
+    deps_field: "Zależności"                # pole paragraph na Release - tabela zaleznosci (scripts/cicd/deps_table.py); puste = wylaczone
     # Workflow "CCD Release Workflow v2" (przejscia globalne). Statusy = stan, akcje = przyciski w Jira
     # (automation -> orchestrate.yml): Ready for Cut (przejscie) -> cut; przycisk Deploy / Rollback.
     statuses:
