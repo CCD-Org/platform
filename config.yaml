@@ -7,6 +7,7 @@ github:
   ci_check_context: "ci / checks"          # wymagany check w repo komponentow (job "ci" -> reusable job "checks")
   platform_check_context: "platform-ci"    # wymagany check w repo platform
   bot_commit_prefix: "[platform]"          # commity bota pomijane przez bramke
+  platform_bot_login: "ccd-org-platform-bot[bot]"  # jedyny autor PR zwolniony z checku jira-link (inne boty, np. dependabot, nie)
   prod_reviewers: []                       # loginy GitHub zatwierdzajacych PROD; pusta lista = bez zatwierdzenia
   prevent_self_review: false               # true = zatwierdzajacy nie moze byc autorem uruchomienia
   verify_attestation: true                 # weryfikacja attestation artefaktu przy deployu uat/prod
@@ -18,6 +19,7 @@ environments:
 jira:
   project: CCD                             # mozna nadpisac zmienna JIRA_PROJECT
   allowed_issue_types: [Story, Bug]
+  blocked_statuses: [Rejected]             # jira-link odrzuca PR z kluczem zadania w tych statusach
   # Nazwy statusow workflow zadan w projekcie CCD (kolejnosc = postep; bramka wymaga >= ready_for_uat)
   issue_statuses: [To Do, In Progress, Ready for Test, In Test, Ready For Acceptance, Ready for UAT Deployment, In UAT Test, Ready for PROD, Done]
   todo: To Do
