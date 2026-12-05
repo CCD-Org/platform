@@ -41,7 +41,7 @@ jobs:
           RELEASE_KEY: ${{ inputs.release_key }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
-          ARGS=""
-          if [ -n "$RELEASE_KEY" ]; then ARGS="$ARGS --release $RELEASE_KEY"; fi
-          if [ "$DRY_RUN" = "true" ]; then ARGS="$ARGS --dry-run"; fi
-          python scripts/cicd/orchestrate.py $ARGS
+          ARGS=()
+          if [ -n "$RELEASE_KEY" ]; then ARGS+=(--release "$RELEASE_KEY"); fi
+          if [ "$DRY_RUN" = "true" ]; then ARGS+=(--dry-run); fi
+          python scripts/cicd/orchestrate.py "${ARGS[@]}"
