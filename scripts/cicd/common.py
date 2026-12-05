@@ -373,6 +373,15 @@ class Jira:
                 self.req("PUT", f"/rest/api/2/version/{v['id']}", {"released": True, "releaseDate": _dt.date.today().isoformat()})
                 log(f"Jira: wersja {name} oznaczona jako released")
 
+    def unrelease_version(self, project: str, name: str) -> None:
+        for v in self.req("GET", f"/rest/api/2/project/{project}/versions") or []:
+            if v["name"] == name and v.get("released"):
+                self.req("PUT", f"/rest/api/2/version/{v['id']}", {"released": False})
+                log(f"Jira: wersja {name} z powrotem unreleased (rollback PROD)")
+
+    def update_comment(self, key: str, comment_id: str, text: str) -> None:
+        self.req("PUT", f"/rest/api/2/issue/{key}/comment/{comment_id}", {"body": text})
+
     def status_history(self, key: str) -> list:
         d = self.issue(key, "status", expand="changelog") or {}
         out = []

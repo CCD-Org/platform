@@ -21,6 +21,12 @@ def sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def undeployed(comp: str, env: str, release_key: str) -> dict:
+    """Stan 'nic nie wdrozone' (wersja none) - cel rollbacku pierwszego wdrozenia; previous() pomija 'none'."""
+    return {"component": comp, "environment": env, "version": "none", "sha": "", "digest": "", "release": release_key,
+            "deployedAt": now_iso(), "deployedBy": "platform (rollback)", "run": run_url(), "migrations": [], "flags": {}}
+
+
 def attestation_cmd(path, owner: str, comp: str, cfg: dict) -> list:
     """Artefakt z repo komponentu, podpisany przez reusable workflow release-cut z repo platformy
     (bez --signer-workflow gh wymaga, by podpisujacy workflow byl z repo komponentu)."""
@@ -80,7 +86,13 @@ def main() -> None:
     if a.mode == "rollback":
         target = env_state.previous(env_state.history(gh, env, comp), (prev or {}).get("version"))
         if not target:
-            fail(f"{env}/{comp}: brak poprzedniej wersji do rollbacku")
+            # pierwsze wdrozenie na tym srodowisku - nie ma do czego wracac: (fake) usuniecie komponentu
+            if (prev or {}).get("version") in (None, "none"):
+                log(f"rollback {env}/{comp}: nic nie jest wdrozone - bez zmian")
+                return
+            env_state.write(gh, env, comp, undeployed(comp, env, a.release_key), "undeploy")
+            log(f"rollback {env}/{comp}: {(prev or {}).get('version')} -> none (brak poprzedniej wersji = undeploy)")
+            return
         version = target["version"]
         log(f"rollback {env}/{comp}: {(prev or {}).get('version')} -> {version}")
     if not version:
@@ -120,9 +132,12 @@ def main() -> None:
         log("simulate_failure=true - smoke celowo nieudany")
         ok = False
     if not ok:
-        if prev:
+        if prev and prev.get("version") not in (None, "none"):
             env_state.write(gh, env, comp, {**prev, "deployedAt": now_iso(), "run": run_url(), "deployedBy": "platform (auto-rollback)"}, "auto-rollback")
             log(f"auto-rollback {env}/{comp} -> {prev.get('version')}")
+        else:
+            env_state.write(gh, env, comp, undeployed(comp, env, a.release_key), "auto-rollback")
+            log(f"auto-rollback {env}/{comp} -> none (pierwsze wdrozenie)")
         fail(f"smoke {env}/{comp} {version} nieudany")
     log("smoke OK")
 
