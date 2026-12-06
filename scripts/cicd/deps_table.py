@@ -69,11 +69,15 @@ def task_cell(keys: list, bad: dict) -> str:
     return ", ".join(f"[{k}] {BAD} {bad[k]}" if k in bad else f"[{k}]" for k in keys)
 
 
-def dep_row(ctx: gate.Ctx, comps: dict, fv: str, owners: dict, project: str, prov: str, minv: str, env: dict) -> dict:
+def dep_row(ctx: gate.Ctx, comps: dict, fv: str, owners: dict, project: str, prov: str, minv: str, env: dict,
+            release_key: str = None) -> dict:
     """Jedna zaleznosc konsument -> dostawca: gdzie jest dostawca, jakie zadania go niosa, stan."""
     in_rel = comps.get(prov)
     uat, prod = env["uat"].get(prov), env["prod"].get(prov)
     tasks = {"keys": [], "bad": {}}
+    sk = sv = None
+    if release_key and not in_rel and not satisfied(prod, minv):
+        sk, sv, skeys = gate.sibling_version(ctx, release_key, prov, fv)
     if satisfied(prod, minv):
         state = f"{OK} spelnione na PROD ({prod})"
     elif in_rel and satisfied(in_rel["version"], minv):
@@ -82,13 +86,17 @@ def dep_row(ctx: gate.Ctx, comps: dict, fv: str, owners: dict, project: str, pro
             state = f"{BAD} dostawca w wydaniu, ale jego zadania blokuja odciecie"
         else:
             state = f"{WAIT} spelnione przez to wydanie - {prov} wdrazany wczesniej"
+    elif sv and satisfied(sv, minv):
+        tasks = {"keys": skeys, "bad": {}} if skeys is not None else provider_candidates(ctx, prov, fv)
+        state = (f"{WAIT} spelnione przez wydanie {sk} ({prov} {sv}) - wdrozy sie po nim "
+                 f"(can-i-deploy; Deploy na Epiku RM robi to w kolejnosci)")
     elif satisfied(uat, minv):
         state = f"{WAIT} spelnione na UAT ({uat}); przed PROD potrzebny {prov} >= {minv} na PROD (inne wydanie)"
     else:
         tasks = provider_candidates(ctx, prov, fv)
         state = f"{BAD} niespelnione - brak {prov} >= {minv} w wydaniu i na UAT (bramka zablokuje odciecie)"
     team = owners.get(prov)
-    where = f"w wydaniu: {in_rel['version'] if in_rel else '-'} / UAT: {uat or '-'} / PROD: {prod or '-'}"
+    where = f"w wydaniu: {in_rel['version'] if in_rel else (f'{sv} ({sk})' if sv else '-')} / UAT: {uat or '-'} / PROD: {prod or '-'}"
     if team and team != project:
         where += f" (zespol {team})"
     return {"requires": f"{prov} >= {minv}", "where": where, "tasks": task_cell(tasks["keys"], tasks["bad"]), "state": state}
@@ -114,7 +122,7 @@ def build(ctx: gate.Ctx, key: str) -> dict:
         if not deps[c]:
             rows.append({**base, "requires": NONE, "where": NONE, "tasks": NONE, "state": f"{OK} brak zaleznosci"})
         for prov, minv in deps[c]:
-            rows.append({**base, **dep_row(ctx, comps, fv, owners, project, prov, minv, env)})
+            rows.append({**base, **dep_row(ctx, comps, fv, owners, project, prov, minv, env, key)})
     return {"release": key, "fv": fv, "source": source, "order": order, "rows": rows}
 
 

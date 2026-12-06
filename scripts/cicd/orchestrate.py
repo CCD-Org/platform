@@ -23,7 +23,8 @@ import deps_table  # noqa: E402
 import env_state  # noqa: E402
 import gate  # noqa: E402
 import rm_epic  # noqa: E402
-from common import GitHub, Jira, component_deps, config, fix_versions, key_project, log, run_url, topo_sort  # noqa: E402
+from common import (GitHub, Jira, catalog, component_deps, config, fix_versions, key_project, log, run_url,  # noqa: E402
+                    topo_sort, version_ge)
 
 ACTIONS = ("cut", "deploy", "rollback")
 
@@ -67,6 +68,8 @@ class Orchestrator:
         if rel is None:
             raise SystemExit(f"{key}: nie ma takiego zadania")
         itype = rel["fields"]["issuetype"]["name"]
+        if self.is_org_epic(key, itype):
+            return self.run_epic(rel, action)
         if itype != self.jc["release"]["issue_type"]:
             log(f"{key}: typ {itype}, nie {self.jc['release']['issue_type']} - pomijam")
             return
@@ -176,39 +179,85 @@ class Orchestrator:
             raise RuntimeError("brak mapy wersji - Release nie byl odciety")
         return vmap
 
+    # ---------------------------------------------------------------- can-i-deploy / can-i-rollback
+    def can_deploy(self, comp: str, ref: str, env: str) -> list:
+        """can-i-deploy: zaleznosci komponentu (component.yaml na ref) niespelnione na srodowisku -> [(dostawca, min, jest)]."""
+        missing = []
+        for prov, minv in component_deps(self.gh, comp, ref):
+            have = env_state.version(self.gh, env, prov)
+            if not have or have == "none" or not version_ge(have, minv):
+                missing.append((prov, minv, have or "brak"))
+        return missing
+
+    def can_rollback(self, comp: str, env: str) -> list:
+        """can-i-rollback: konsumenci na srodowisku, ktorym po rollbacku zabrakloby wersji -> [(konsument, min, po rollbacku)].
+        Zaleznosci konsumenta czytane z jego wdrozonego commita (env-state sha)."""
+        cur = env_state.version(self.gh, env, comp)
+        prev = (env_state.previous(env_state.history(self.gh, env, comp), cur) or {}).get("version") or "none"
+        blocked = []
+        for c in catalog():
+            name = c["name"]
+            st = {} if name == comp else (env_state.read(self.gh, env, name) or {})
+            if not st.get("version") or st["version"] == "none":
+                continue
+            for prov, minv in component_deps(self.gh, name, st.get("sha") or "main"):
+                if prov == comp and (prev == "none" or not version_ge(prev, minv)):
+                    blocked.append((name, minv, prev))
+        return blocked
+
+    @staticmethod
+    def fmt_wait(comp: str, missing: list, env: str) -> str:
+        """'app-web wymaga app-billing >= 0.1.0 (na uat: brak)'."""
+        return f"{comp} wymaga " + ", ".join(f"{p} >= {m} (na {env}: {h})" for p, m, h in missing)
+
     def rollback_components(self, comps: list, vmap: dict, env: str, key: str) -> list:
-        """Rollback komponentow (kolejnosc odwrotna); pomija te, ktore nie maja juz wersji z Release. -> [(comp, wynik)]"""
+        """Rollback komponentow (kolejnosc odwrotna); pomija te, ktore nie maja juz wersji z Release; nie cofa dostawcy,
+        ktorego wersji potrzebuje konsument na srodowisku (can-i-rollback). -> [(comp, wynik)]"""
         res = []
         for comp in comps:
             cur = env_state.version(self.gh, env, comp)
             if cur != vmap[comp]["version"]:
                 res.append((comp, f"pominiety ({env} ma {cur or 'brak'})"))
                 continue
+            blocked = self.can_rollback(comp, env)
+            if blocked:
+                res.append((comp, "czeka: " + "; ".join(f"{c} na {env} wymaga {comp} >= {m} (po rollbacku {p})"
+                                                         for c, m, p in blocked)))
+                continue
             concl, url = self.dispatch(comp, "deploy.yml", vmap[comp]["branch"], {
                 "environment": env, "version": "", "release_key": key, "mode": "rollback", "simulate_failure": "false"}, env, key)
             res.append((comp, f"{concl} {url}".strip()))
         return res
 
-    def deploy_components(self, rel, env: str, vmap: dict) -> bool:
+    def deploy_components(self, rel, env: str, vmap: dict) -> dict:
+        """Deploy w kolejnosci zaleznosci. Komponent bez spelnionych zaleznosci na srodowisku (can-i-deploy) czeka -
+        pozostale ida dalej. Nieudany deploy cofa komponenty wdrozone w tym przebiegu.
+        -> {"deployed": [...], "waiting": {komponent: [(dostawca, min, jest)]}, "failed": bool}"""
         key = rel["key"]
-        labels, done = rel["fields"].get("labels") or [], []
+        labels, res = rel["fields"].get("labels") or [], {"deployed": [], "waiting": {}, "failed": False}
         for comp in self.order(vmap):
             target = vmap[comp]["version"]
             if env_state.version(self.gh, env, comp) == target:
                 log(f"{comp}: {env} ma juz v{target}")
                 continue
+            missing = self.can_deploy(comp, vmap[comp]["branch"], env)
+            if missing:
+                log(f"czeka (can-i-deploy): {self.fmt_wait(comp, missing, env)}")
+                res["waiting"][comp] = missing
+                continue
             sim = "true" if f"simulate-failure-{comp}" in labels else "false"
             concl, url = self.dispatch(comp, "deploy.yml", vmap[comp]["branch"], {
                 "environment": env, "version": target, "release_key": key, "mode": "deploy", "simulate_failure": sim}, env, key)
             if concl != "success":
-                rb = self.rollback_components(list(reversed(done)), vmap, env, key)
+                rb = self.rollback_components(list(reversed(res["deployed"])), vmap, env, key)
                 self.comment(key, f"[platform] Deploy {env.upper()}: {comp} v{target} nieudany ({concl}): {url}\n"
                                   f"{comp}: automatyczny rollback w workflow deploy. Pozostale wdrozone w tym przebiegu: "
                                   f"{', '.join(f'{c} {r}' for c, r in rb) or 'brak'}.\n"
                                   f"Status Release bez zmian - po naprawie nacisnij Deploy ponownie. Run: {run_url()}")
-                return False
-            done.append(comp)
-        return True
+                res["failed"] = True
+                return res
+            res["deployed"].append(comp)
+        return res
 
     def fv_issues(self, project: str, fv: str) -> list:
         """Zadania FV w projekcie Release (ta sama nazwa FV istnieje w kazdym projekcie zespolu)."""
@@ -229,7 +278,18 @@ class Orchestrator:
                 moved.append(i["key"])
         return moved
 
-    def do_deploy(self, rel, env: str) -> None:
+    def at_target(self, vmap: dict, env: str) -> set:
+        return {c for c, v in vmap.items() if env_state.version(self.gh, env, c) == v["version"]}
+
+    @staticmethod
+    def issue_complete(key: str, vmap: dict, ready: set) -> bool:
+        """Zadanie jest na srodowisku, gdy wszystkie komponenty z jego commitami maja wersje z Release."""
+        comps = [c for c, v in vmap.items() if key in (v.get("keys") or [])] or list(vmap)
+        return all(c in ready for c in comps)
+
+    def do_deploy(self, rel, env: str):
+        """-> wynik deploy_components (None, gdy wstrzymany przed startem). Zadania ida dalej, gdy wszystkie ich
+        komponenty sa na srodowisku; Release - gdy caly Release. Czesciowy deploy (can-i-deploy) nie zmienia statusu."""
         key, fv = rel["key"], self.fv(rel)
         vmap = self.vmap(key)
         issues = self.release_issues(key_project(key), fv, vmap)
@@ -239,21 +299,33 @@ class Orchestrator:
             if notready:
                 self.comment(key, f"[platform] Deploy PROD wstrzymany - zadania bez UAT sign-off ({self.jc['ready_for_prod']}): "
                                   f"{', '.join(notready)}")
-                return
+                return None
         versions = ", ".join(f"{c} v{v['version']}" for c, v in vmap.items())
         self.comment(key, f"[platform] Deploy {env.upper()} start: {versions}. Run: {run_url()}")
-        if not self.deploy_components(rel, env, vmap):
-            return
+        res = self.deploy_components(rel, env, vmap)
+        if res["failed"]:
+            return res
+        ready = self.at_target(vmap, env) if not self.dry else set(vmap) - set(res["waiting"])
+        done_issues = [i for i in issues if self.issue_complete(i["key"], vmap, ready)]
+        frm, to = (self.jc["ready_for_uat"], self.jc["in_uat"]) if env == "uat" else (self.jc["ready_for_prod"], self.jc["in_prod"])
+        moved = self.move_forward(done_issues, frm, to)
+        if res["waiting"]:
+            waiting = "; ".join(self.fmt_wait(c, m, env) for c, m in res["waiting"].items())
+            self.comment(key, f"[platform] Deploy {env.upper()} czesciowy (can-i-deploy). Wdrozone teraz: "
+                              f"{', '.join(res['deployed']) or 'brak'}. Czeka: {waiting}.\n"
+                              f"Najpierw wdroz wydanie zespolu dostawcy (albo Deploy na Epiku RM - robi to w kolejnosci), "
+                              f"potem nacisnij Deploy ponownie. Zadania -> {to}: {', '.join(moved) or 'brak'}. "
+                              f"Status Release bez zmian.")
+            return res
         if env == "uat":
-            moved = self.move_forward(issues, self.jc["ready_for_uat"], self.jc["in_uat"])
             self.comment(key, f"[platform] Deploy UAT OK: {versions}. Zadania -> {self.jc['in_uat']}: {', '.join(moved) or 'brak'}.")
             self.transition(key, self.rs["in_uat"])
         else:
-            self.move_forward(issues, self.jc["ready_for_prod"], self.jc["in_prod"])
             if not self.dry:
                 self.jira.release_version(key_project(key), fv)
             self.comment(key, self.evidence(fv, vmap, issues))
             self.transition(key, self.rs["done"])
+        return res
 
     def sync_rm_epic(self, key: str) -> None:
         """Epik wydania (RM) = najmniej zaawansowany Release zespolu (rm_epic.py). Nigdy nie przerywa akcji."""
@@ -262,22 +334,85 @@ class Orchestrator:
         except Exception as e:  # noqa: BLE001
             log(f"::warning::Epik RM dla {key}: {e}")
 
-    def do_rollback(self, rel, env: str) -> None:
+    def do_rollback(self, rel, env: str) -> dict:
+        """-> {"rolled": [...], "waiting": [...], "failed": [...]}. Czekajacy (can-i-rollback) albo nieudany = status bez zmian."""
         key = rel["key"]
         vmap = self.vmap(key)
         self.comment(key, f"[platform] Rollback {env.upper()} start. Run: {run_url()}")
         res = self.rollback_components(list(reversed(self.order(vmap))), vmap, env, key)
-        failed = [c for c, r in res if not (r.startswith("success") or r.startswith("pominiety"))]
+        out = {"rolled": [c for c, r in res if r.startswith("success")],
+               "waiting": [c for c, r in res if r.startswith("czeka")],
+               "failed": [c for c, r in res if not r.startswith(("success", "pominiety", "czeka"))]}
         summary = ", ".join(f"{c}: {r}" for c, r in res)
-        if failed:
-            self.comment(key, f"[platform] Rollback {env.upper()} niepelny ({', '.join(failed)}): {summary}. "
+        if out["failed"]:
+            self.comment(key, f"[platform] Rollback {env.upper()} niepelny ({', '.join(out['failed'])}): {summary}. "
                               f"Status bez zmian - nacisnij Rollback ponownie.")
-            return
+            return out
+        if out["waiting"]:
+            self.comment(key, f"[platform] Rollback {env.upper()} czesciowy (can-i-rollback): {summary}.\n"
+                              f"Najpierw cofnij wydanie zespolu konsumenta (albo Rollback na Epiku RM - robi to w kolejnosci), "
+                              f"potem nacisnij Rollback ponownie. Status bez zmian.")
+            return out
         back = self.rs["ready_for_uat"] if env == "uat" else self.rs["ready_for_prod"]
         if env == "prod" and not self.dry:
             self.jira.unrelease_version(key_project(key), self.fv(rel))
         self.comment(key, f"[platform] Rollback {env.upper()} OK: {summary}. Release -> {back} (zadania bez zmian).")
         self.transition(key, back)
+        return out
+
+    # ---------------------------------------------------------------- Epik wydania organizacji (RM)
+    def is_org_epic(self, key: str, itype: str) -> bool:
+        rc = self.jc["release"]
+        return itype == rc.get("org_issue_type", "Epic") and key_project(key) == rc.get("org_project", "RM")
+
+    def run_epic(self, epic, action: str) -> None:
+        """Deploy / Rollback na Epiku RM = wygoda, nie lockstep: naciska Deploy / Rollback kazdego Release zespolu,
+        w przebiegach, az nic sie nie zmienia. Kolejnosc miedzy zespolami wynika z can-i-deploy / can-i-rollback
+        (np. app-api -> app-billing -> app-web). Kazdy zespol zachowuje wlasne statusy i rollback; bez cofania innych zespolow."""
+        key, rc = epic["key"], self.jc["release"]
+        if action not in ("deploy", "rollback"):
+            log(f"{key}: akcja {action} na Epiku RM nie jest obslugiwana - pomijam")
+            return
+        skip = set(self.jc.get("blocked_statuses") or [])
+        kids = [c["key"] for c in self.jira.search(f'parent = "{key}" AND issuetype = "{rc["issue_type"]}"', "status")
+                if c["fields"]["status"]["name"] not in skip]
+        if not kids:
+            self.comment(key, f"[platform] {action.capitalize()} na Epiku: brak Release zespolow pod Epikiem.")
+            return
+        self.comment(key, f"[platform] {action.capitalize()} wydania organizacji: {', '.join(kids)} - przebiegi az do braku "
+                          f"postepu; kolejnosc miedzy zespolami wg zaleznosci (can-i-{action}). Run: {run_url()}")
+        log_lines = []
+        try:
+            for n in range(1, 2 * len(kids) + 2):
+                progress = False
+                for k in kids:
+                    rel = self.jira.issue(k, "summary,status,fixVersions,labels,components,issuetype")
+                    op = plan(action, rel["fields"]["status"]["name"], self.rs)
+                    if not op:
+                        continue
+                    kind, env = op
+                    r = self.do_deploy(rel, env) if kind == "deploy" else self.do_rollback(rel, env)
+                    moved = (r or {}).get("deployed") or (r or {}).get("rolled") or []
+                    log_lines.append(f"przebieg {n}: {k} {kind} {env} -> {', '.join(moved) or 'nic'}")
+                    if (r or {}).get("failed"):
+                        log_lines.append(f"przebieg {n}: {k} - blad, zatrzymuje (inne zespoly bez zmian)")
+                        raise StopIteration
+                    progress = progress or bool(moved)
+                if not progress:
+                    break
+        except StopIteration:
+            pass
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            log_lines.append(f"blad: {e}")
+            if not self.dry:
+                raise SystemExit(1)
+        finally:
+            states = [f"{k} {self.jira.issue(k, 'status')['fields']['status']['name']}" for k in kids]
+            self.comment(key, f"[platform] {action.capitalize()} wydania organizacji - koniec.\n" +
+                         "\n".join(f"* {line}" for line in log_lines) + f"\nStan: {', '.join(states)}.")
+            self.sync_rm_epic(kids[0])
+            self.refresh_deps(kids[0], action)
 
     def evidence(self, fv: str, vmap: dict, issues: list) -> str:
         lines = [f"h3. [platform:evidence] Pakiet dowodowy - {fv}", f"Run orkiestratora: {run_url()}", "",
