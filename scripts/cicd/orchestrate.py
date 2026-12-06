@@ -97,6 +97,7 @@ class Orchestrator:
                 self.jira.transition_to(key, self.rs["planning"])
             raise SystemExit(1)
         finally:
+            self.sync_rm_epic(key)
             self.refresh_deps(key, kind)
 
     def refresh_deps(self, key: str, kind: str) -> None:
@@ -253,10 +254,9 @@ class Orchestrator:
                 self.jira.release_version(key_project(key), fv)
             self.comment(key, self.evidence(fv, vmap, issues))
             self.transition(key, self.rs["done"])
-            self.sync_rm_epic(key)
 
     def sync_rm_epic(self, key: str) -> None:
-        """Epik wydania (RM) -> Done, gdy wszystkie Release zespolow pod nim sa Done. Nigdy nie przerywa akcji."""
+        """Epik wydania (RM) = najmniej zaawansowany Release zespolu (rm_epic.py). Nigdy nie przerywa akcji."""
         try:
             log(rm_epic.sync(self.jira, self.cfg, key, self.dry))
         except Exception as e:  # noqa: BLE001
