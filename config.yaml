@@ -31,6 +31,8 @@ jira:
   in_prod: Done
   release:
     issue_type: Release
+    org_project: RM                        # Epik wydania organizacji: Deploy / Rollback na nim = przebiegi po Release zespolow
+    org_issue_type: Epic
     deps_field: "Zależności"                # pole paragraph na Release - tabela zaleznosci (scripts/cicd/deps_table.py); puste = wylaczone
     # Workflow "CCD Release Workflow v2" (przejscia globalne). Statusy = stan, akcje = przyciski w Jira
     # (automation -> orchestrate.yml): Ready for Cut (przejscie) -> cut; przycisk Deploy / Rollback.

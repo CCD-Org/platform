@@ -163,6 +163,34 @@ def plan_component(ctx: Ctx, comp: str, fv: str, mapped, manual: list):
     return None
 
 
+def sibling_releases(ctx: Ctx, release_key: str) -> list:
+    """Release innych zespolow pod tym samym Epikiem RM (parent), bez odrzuconych."""
+    rel = ctx.jira.issue(release_key, "parent")
+    epic = (((rel or {}).get("fields") or {}).get("parent") or {}).get("key")
+    if not epic:
+        return []
+    jc = ctx.cfg["jira"]
+    skip = set(jc.get("blocked_statuses") or [])
+    found = ctx.jira.search(f'parent = "{epic}" AND issuetype = "{jc["release"]["issue_type"]}"', "status")
+    return [c["key"] for c in found if c["key"] != release_key and c["fields"]["status"]["name"] not in skip]
+
+
+def sibling_version(ctx: Ctx, release_key: str, prov: str, fv: str):
+    """Dostawca z wydania innego zespolu pod tym samym Epikiem RM -> (Release, wersja, klucze zadan albo None).
+    Odciety: z mapy wersji; przed odcieciem: plan z main (ta sama nazwa FV w kazdym projekcie). (None, None, None) gdy brak."""
+    owner = next((component_project(c) for c in catalog() if c["name"] == prov), None)
+    for sk in sibling_releases(ctx, release_key):
+        if key_project(sk) != owner:
+            continue
+        vm = read_version_map(ctx.jira, sk)
+        if prov in vm:
+            return sk, vm[prov]["version"], list(vm[prov].get("keys") or [])
+        plan = plan_component(ctx, prov, fv, None, [])
+        if plan:
+            return sk, plan["version"], None
+    return None, None, None
+
+
 def _blocker(comp, item, key, kind, detail) -> dict:
     return {"component": comp, "sha": (item or {}).get("sha", ""), "msg": (item or {}).get("msg", ""), "key": key or "", "kind": kind, "detail": detail}
 
@@ -213,9 +241,17 @@ def evaluate(ctx: Ctx, release_key: str) -> dict:
     for comp, plan in rep["components"].items():
         for prov, minv in component_deps(ctx.gh, comp, plan["sha"] or "main"):
             planned = (rep["components"].get(prov) or {}).get("version") or env_state.version(ctx.gh, "uat", prov)
-            if not planned or planned == "none" or not version_ge(planned, minv):
-                rep["blockers"].append(_blocker(comp, None, None, "dependency",
-                                                f"wymaga {prov} >= {minv}, dostepne: {planned or 'brak'} (ani w Release, ani na UAT)"))
+            if planned and planned != "none" and version_ge(planned, minv):
+                continue
+            # dostawca innego zespolu w tym samym wydaniu organizacji: nie blokuje - kolejnosc pilnuje can-i-deploy
+            sk, sv, _ = sibling_version(ctx, release_key, prov, rep["fv"])
+            if sv and version_ge(sv, minv):
+                rep["warnings"].append(f"{comp} wymaga {prov} >= {minv}: dostarcza wydanie {sk} ({prov} {sv}) - "
+                                       f"{comp} wdrozy sie po nim (can-i-deploy)")
+                continue
+            rep["blockers"].append(_blocker(comp, None, None, "dependency",
+                                            f"wymaga {prov} >= {minv}, dostepne: {planned or 'brak'} "
+                                            f"(ani w Release, ani na UAT, ani w wydaniu innego zespolu pod tym samym Epikiem RM)"))
     if not rep["components"]:
         rep["blockers"].append(_blocker("-", None, None, "no_key", "brak komponentow z commitami zadan tej FV"))
     seen = {k for p in rep["components"].values() for k in p.get("keys", [])}

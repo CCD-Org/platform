@@ -71,6 +71,42 @@ class GateTest(unittest.TestCase):
         self.assertEqual(rep["components"]["app-a"]["keys"], ["AB-1"])
         self.assertEqual([(b["key"], b["kind"]) for b in rep["blockers"]], [("XY-3", "foreign_project")])
 
+    def test_cross_team_provider_in_sibling_release_warns_not_blocks(self):
+        orig = (gate.catalog, gate.plan_component, gate.component_deps, gate.env_state.version)
+        gate.catalog = lambda: [{"name": "app-web", "jira_project": "AB"}, {"name": "app-billing", "jira_project": "XY"}]
+        sib_map = {"XY-9": None}
+        try:
+            def issue_(k, f=""):
+                if k == "AB-9":
+                    return {"key": k, "fields": {"fixVersions": [{"name": "R1"}], "components": [], "parent": {"key": "RM-9"}}}
+                return issue(k)
+
+            def comments(k):
+                vm = sib_map.get(k)
+                return [{"body": f"{gate.MAP_MARKER}\n{{code:json}}\n{vm}\n{{code}}"}] if vm else []
+            jira = type("J", (), {"issue": lambda s, k, f="": issue_(k), "comments": lambda s, k: comments(k),
+                                  "search": lambda s, q, f="": [{"key": "AB-9", "fields": {"status": {"name": "Planning"}}},
+                                                                {"key": "XY-9", "fields": {"status": {"name": "Planning"}}}]
+                                  if q.startswith("parent") else []})()
+            ctx = gate.Ctx(type("G", (), {"get_file": lambda s, *a: (None, None)})(), jira, self.cfg)
+
+            def plan(c, comp, fv, mapped, manual):
+                if comp == "app-web":
+                    return {"mode": "cut", "branch": "release/0.4", "version": "0.4.0", "sha": "s",
+                            "items": [{"sha": "s1", "msg": "AB-1 faktura w portalu", "keys": ["AB-1"]}]}
+                return {"mode": "cut", "branch": "release/0.1", "version": "0.1.0", "sha": "x", "items": []}   # plan XY z main
+            gate.plan_component = plan
+            gate.component_deps = lambda gh, comp, ref: [("app-billing", "0.1.0")] if comp == "app-web" else []
+            gate.env_state.version = lambda gh, env, comp: None
+            rep = gate.evaluate(ctx, "AB-9")
+            self.assertEqual(rep["blockers"], [])
+            self.assertTrue(any("dostarcza wydanie XY-9 (app-billing 0.1.0)" in w for w in rep["warnings"]))
+            gate.component_deps = lambda gh, comp, ref: [("app-billing", "0.2.0")] if comp == "app-web" else []
+            rep = gate.evaluate(ctx, "AB-9")                                    # rodzenstwo za stare -> blokada
+            self.assertEqual([b["kind"] for b in rep["blockers"]], ["dependency"])
+        finally:
+            gate.catalog, gate.plan_component, gate.component_deps, gate.env_state.version = orig
+
     def test_classify(self):
         c = self.cfg
         self.assertEqual(gate.classify(issue("A-1"), "R1", c, {})[0], "ok")
