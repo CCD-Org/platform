@@ -10,3 +10,6 @@ components:
 - name: app-orders
   team: team-b
   jira_project: CCD2
+- name: app-billing
+  team: team-b
+  jira_project: CCD2
