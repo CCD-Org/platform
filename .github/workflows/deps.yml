@@ -1,4 +1,5 @@
 # Tabela zaleznosci na Release (pole "Zależności"): odswiezenie reczne albo z Jira Automation (web request).
+# Z kluczem Release (przycisk Refresh, zmiana statusu Release) synchronizuje tez Epik RM (scripts/cicd/rm_epic.py).
 # Automatycznie odswiezaja ja tez: orkiestrator (cut/deploy/rollback) i push do main komponentu (build-test).
 name: deps
 run-name: "deps ${{ inputs.release_key || 'otwarte Release' }}"
@@ -36,5 +37,8 @@ jobs:
           JIRA_PROJECT: ${{ vars.JIRA_PROJECT }}
           RELEASE_KEY: ${{ inputs.release_key }}
         run: |
-          if [ -n "$RELEASE_KEY" ]; then python scripts/cicd/deps_table.py --release "$RELEASE_KEY"
+          if [ -n "$RELEASE_KEY" ]; then
+            python scripts/cicd/deps_table.py --release "$RELEASE_KEY"
+            # zmiana statusu Release (tez reczna, np. UAT sign-off -> Ready for PROD): Epik RM = najmniej zaawansowany Release
+            python scripts/cicd/rm_epic.py --release "$RELEASE_KEY" || echo "::warning::synchronizacja Epiku RM nieudana"
           else python scripts/cicd/deps_table.py --open; fi
