@@ -1,11 +1,14 @@
 """Epik wydania organizacji (RM) = status najmniej zaawansowanego Release zespolu pod nim (od odciecia).
 
+  wszystkie Release w Ready for Cut (lub dalej)  -> Ready for Cut
   wszystkie Release odciete, ktorys czeka na UAT -> Ready for UAT Deployment
   wszystkie na UAT                               -> In UAT Test
   wszystkie po UAT sign-off                      -> Ready for PROD
   wszystkie na PROD                              -> Done
-Przed odcieciem (ktorys Release w Planning / Ready for Cut) Epik nie jest ruszany - planowanie nalezy do RM/PO,
-a przejscie Epiku do Planning uruchamia regule tworzaca Fix Versions. Rollback cofa tez Epik (pokazuje prawde).
+Epik tylko sledzi zespoly - nic nie odcina ani nie wdraza (odciecie = decyzja kazdego zespolu na jego Release).
+Epik nigdy nie wraca do Planning: Planning ustawia RM/PO, a przejscie do Planning uruchamia regule tworzaca
+Fix Versions (np. odciecie zespolu zablokowane -> Release wraca do Planning, Epik zostaje w Ready for Cut).
+Rollback cofa tez Epik (pokazuje prawde), najwyzej do Ready for Cut.
 Release zespolow w statusach z jira.blocked_statuses (np. Rejected) nie licza sie.
 
 Wolane przez orkiestrator po kazdej akcji; recznie: python rm_epic.py --release CCD-15 [--dry-run]
@@ -72,8 +75,8 @@ def sync(jira, cfg: dict, release_key: str, dry: bool = False) -> str:
     summary = ", ".join(f"{k} {s}" for k, s in kids) or "brak"
     if target is None:
         return f"{ek}: nie da sie wyznaczyc statusu (Release: {summary}) - bez zmian"
-    if steps.index(target) < steps.index(rs["ready_for_uat"]):
-        return f"{ek}: zespoly jeszcze przed odcieciem ({summary}) - bez zmian"
+    if target == rs["planning"]:
+        return f"{ek}: nie wszystkie zespoly w {rs['ready_for_cut']} ({summary}) - bez zmian (Epik nie wraca do Planning)"
     path = move_to(jira, ek, target, steps, dry)
     if not path:
         return f"{ek}: juz {target} ({summary})"

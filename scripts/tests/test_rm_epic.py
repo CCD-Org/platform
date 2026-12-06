@@ -52,11 +52,21 @@ class RmEpicTest(unittest.TestCase):
         self.assertEqual(j.st["RM-3"], "Done")
         self.assertEqual(j.moves, ["Ready for UAT Deployment", "In UAT Test", "Done"])   # all-to-all: jeden skok
 
-    def test_not_touched_before_all_cut(self):
-        j = FakeJira("Planning", {"CCD-15": "Ready for UAT Deployment", "CCD2-9": "Ready for Cut"})
-        self.assertIn("przed odcieciem", rm_epic.sync(j, CFG, "CCD-15"))
-        self.assertEqual(j.st["RM-3"], "Planning")
-        self.assertEqual(j.comments, [])
+    def test_ready_for_cut_when_all_teams_are(self):
+        j = FakeJira("Planning", {"CCD-15": "Ready for Cut", "CCD2-9": "Planning"})
+        self.assertIn("bez zmian", rm_epic.sync(j, CFG, "CCD-15"))         # jeden zespol jeszcze planuje
+        self.assertEqual((j.st["RM-3"], j.comments), ("Planning", []))
+        j.st["CCD2-9"] = "Ready for Cut"
+        rm_epic.sync(j, CFG, "CCD2-9")
+        self.assertEqual(j.st["RM-3"], "Ready for Cut")                    # wszystkie zespoly w Ready for Cut
+        j.st["CCD-15"] = "Ready for UAT Deployment"
+        rm_epic.sync(j, CFG, "CCD-15")
+        self.assertEqual(j.st["RM-3"], "Ready for Cut")                    # CCD2 jeszcze nie odciety
+
+    def test_never_back_to_planning(self):
+        j = FakeJira("Ready for Cut", {"CCD-15": "Ready for UAT Deployment", "CCD2-9": "Planning"})   # odciecie CCD2 zablokowane
+        rm_epic.sync(j, CFG, "CCD2-9")
+        self.assertEqual((j.st["RM-3"], j.moves), ("Ready for Cut", []))
 
     def test_rollback_moves_epic_back(self):
         j = FakeJira("Done", {"CCD-15": "Ready for PROD"})
