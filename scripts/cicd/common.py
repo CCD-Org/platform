@@ -348,7 +348,14 @@ class Jira:
         t = next((t for t in ts if t["to"]["name"].lower() == status.lower()), None)
         if not t:
             raise RuntimeError(f"{key}: brak przejscia {cur} -> {status} (ustaw w workflow Jira przejscie globalne do '{status}')")
-        self.req("POST", f"/rest/api/2/issue/{key}/transitions", {"transition": {"id": t["id"]}})
+        try:
+            self.req("POST", f"/rest/api/2/issue/{key}/transitions", {"transition": {"id": t["id"]}})
+        except HttpError:
+            # rownolegly przebieg (np. dwa PR-y tej samej Story otwarte naraz) mogl juz przeniesc zadanie
+            if self.issue(key, "status")["fields"]["status"]["name"].lower() == status.lower():
+                log(f"Jira {key}: juz {status} (przeniesione rownolegle)")
+                return False
+            raise
         log(f"Jira {key}: {cur} -> {status}")
         return True
 
