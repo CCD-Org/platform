@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import deps_table  # noqa: E402
 import env_state  # noqa: E402
 import gate  # noqa: E402
+import rm_epic  # noqa: E402
 from common import GitHub, Jira, component_deps, config, fix_versions, key_project, log, run_url, topo_sort  # noqa: E402
 
 ACTIONS = ("cut", "deploy", "rollback")
@@ -252,6 +253,14 @@ class Orchestrator:
                 self.jira.release_version(key_project(key), fv)
             self.comment(key, self.evidence(fv, vmap, issues))
             self.transition(key, self.rs["done"])
+            self.sync_rm_epic(key)
+
+    def sync_rm_epic(self, key: str) -> None:
+        """Epik wydania (RM) -> Done, gdy wszystkie Release zespolow pod nim sa Done. Nigdy nie przerywa akcji."""
+        try:
+            log(rm_epic.sync(self.jira, self.cfg, key, self.dry))
+        except Exception as e:  # noqa: BLE001
+            log(f"::warning::Epik RM dla {key}: {e}")
 
     def do_rollback(self, rel, env: str) -> None:
         key = rel["key"]

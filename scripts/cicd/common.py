@@ -352,6 +352,12 @@ class Jira:
         log(f"Jira {key}: {cur} -> {status}")
         return True
 
+    def transitions(self, key: str) -> list:
+        return self.req("GET", f"/rest/api/2/issue/{key}/transitions")["transitions"]
+
+    def do_transition(self, key: str, transition_id: str) -> None:
+        self.req("POST", f"/rest/api/2/issue/{key}/transitions", {"transition": {"id": transition_id}})
+
     def comment(self, key: str, text: str) -> None:
         self.req("POST", f"/rest/api/2/issue/{key}/comment", {"body": text})
 
