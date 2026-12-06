@@ -7,3 +7,6 @@ components:
 - name: app-web
   team: team-a
   jira_project: CCD
+- name: app-orders
+  team: team-b
+  jira_project: CCD2
