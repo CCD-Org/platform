@@ -66,3 +66,11 @@ jobs:
         run: >
           python .platform/scripts/cicd/jira_sync.py test-deployed --repo "${GITHUB_REPOSITORY#*/}"
           --base "${{ steps.deploy.outputs.previous_sha }}" --head "${{ github.sha }}"
+      - name: Jira - tabela zaleznosci (szkic otwartych Release)
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+          JIRA_USER: ${{ vars.JIRA_USER }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+        run: python .platform/scripts/cicd/deps_table.py --open

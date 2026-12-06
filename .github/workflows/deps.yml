@@ -1,0 +1,40 @@
+# Tabela zaleznosci na Release (pole "Zależności"): odswiezenie reczne albo z Jira Automation (web request).
+# Automatycznie odswiezaja ja tez: orkiestrator (cut/deploy/rollback) i push do main komponentu (build-test).
+name: deps
+run-name: "deps ${{ inputs.release_key || 'otwarte Release' }}"
+on:
+  workflow_dispatch:
+    inputs:
+      release_key:
+        description: "Klucz Release (puste = wszystkie otwarte Release)"
+        required: false
+        default: ""
+concurrency:
+  group: deps-${{ inputs.release_key || 'all' }}
+  cancel-in-progress: true
+jobs:
+  deps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.PLATFORM_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+      - env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
+          JIRA_USER: ${{ vars.JIRA_USER }}
+          JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}
+          JIRA_PROJECT: ${{ vars.JIRA_PROJECT }}
+          RELEASE_KEY: ${{ inputs.release_key }}
+        run: |
+          if [ -n "$RELEASE_KEY" ]; then python scripts/cicd/deps_table.py --release "$RELEASE_KEY"
+          else python scripts/cicd/deps_table.py --open; fi
