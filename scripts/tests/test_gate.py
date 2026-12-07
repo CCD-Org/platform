@@ -54,7 +54,7 @@ class GateTest(unittest.TestCase):
             rel = {"key": "AB-9", "fields": {"fixVersions": [{"name": "R1"}], "components": []}}
             jira = type("J", (), {"issue": lambda s, k, f="": rel if k == "AB-9" else issue(k),
                                   "search": lambda s, q, f="": [], "comments": lambda s, k: []})()
-            ctx = gate.Ctx(type("G", (), {"get_file": lambda s, *a: (None, None)})(), jira, self.cfg)
+            ctx = gate.Ctx(type("G", (), {"get_file": lambda s, *a: (None, None), "security_alerts": lambda s, *a: []})(), jira, self.cfg)
 
             def plan(c, comp, fv, mapped, manual):
                 seen.append(comp)
@@ -88,7 +88,7 @@ class GateTest(unittest.TestCase):
                                   "search": lambda s, q, f="": [{"key": "AB-9", "fields": {"status": {"name": "Planning"}}},
                                                                 {"key": "XY-9", "fields": {"status": {"name": "Planning"}}}]
                                   if q.startswith("parent") else []})()
-            ctx = gate.Ctx(type("G", (), {"get_file": lambda s, *a: (None, None)})(), jira, self.cfg)
+            ctx = gate.Ctx(type("G", (), {"get_file": lambda s, *a: (None, None), "security_alerts": lambda s, *a: []})(), jira, self.cfg)
 
             def plan(c, comp, fv, mapped, manual):
                 if comp == "app-web":
@@ -106,6 +106,27 @@ class GateTest(unittest.TestCase):
             self.assertEqual([b["kind"] for b in rep["blockers"]], ["dependency"])
         finally:
             gate.catalog, gate.plan_component, gate.component_deps, gate.env_state.version = orig
+
+    def test_security_alerts_block_cut(self):
+        def alert(sev, id_):
+            return {"tool": "Dependabot", "severity": sev, "id": id_, "title": "pkg", "where": "requirements.txt", "url": ""}
+        plan = {"mode": "cut", "branch": "release/0.4"}
+        ctx = gate.Ctx(type("G", (), {"security_alerts": lambda s, c, ref: [alert("medium", "CVE-3"), alert("high", "CVE-2"),
+                                                                             alert("critical", "CVE-1")]})(), None, self.cfg)
+        rep = {"blockers": [], "warnings": []}
+        gate.security_check(ctx, "app-api", plan, rep)
+        self.assertEqual([b["detail"].split(" - ")[0] for b in rep["blockers"]], ["CRITICAL CVE-1", "HIGH CVE-2"])
+        self.assertEqual({b["kind"] for b in rep["blockers"]}, {"security"})
+        self.assertTrue(any("MEDIUM CVE-3" in w for w in rep["warnings"]))
+
+        def denied(s, c, ref):
+            raise gate.HttpError(403, "Resource not accessible by integration", "u")
+        rep = {"blockers": [], "warnings": []}
+        gate.security_check(gate.Ctx(type("G", (), {"security_alerts": denied})(), None, self.cfg), "app-api", plan, rep)
+        self.assertEqual([b["kind"] for b in rep["blockers"]], ["security"])     # fail-closed
+        rep = {"blockers": [], "warnings": []}
+        gate.security_check(ctx, "app-api", {"mode": "none"}, rep)                 # komponent bez zmian - bez sprawdzania
+        self.assertEqual(rep, {"blockers": [], "warnings": []})
 
     def test_classify(self):
         c = self.cfg

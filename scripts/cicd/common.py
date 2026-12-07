@@ -262,6 +262,30 @@ class GitHub:
     def branches(self, repo: str, prefix: str = "") -> list:
         return [b["name"] for b in self.paginate(f"{self.repo(repo)}/branches?per_page=100") if b["name"].startswith(prefix)]
 
+    def security_alerts(self, repo: str, ref: str = "main") -> list:
+        """Otwarte alerty bezpieczenstwa: Dependabot (galaz domyslna) + code scanning (ref).
+        Zwraca [{"tool", "severity", "id", "title", "where", "url"}]; HttpError 403/404 przy braku uprawnien App."""
+        out = []
+        for a in self.paginate(f"{self.repo(repo)}/dependabot/alerts?state=open&per_page=100"):
+            adv, vul = a.get("security_advisory") or {}, a.get("security_vulnerability") or {}
+            out.append({"tool": "Dependabot", "severity": (vul.get("severity") or adv.get("severity") or "").lower(),
+                        "id": adv.get("cve_id") or adv.get("ghsa_id") or str(a.get("number")),
+                        "title": f"{(vul.get('package') or {}).get('name', '?')} {vul.get('vulnerable_version_range', '')}".strip(),
+                        "where": (a.get("dependency") or {}).get("manifest_path", ""), "url": a.get("html_url", "")})
+        try:
+            cs = self.paginate(f"{self.repo(repo)}/code-scanning/alerts?state=open&per_page=100&ref={q('refs/heads/' + ref)}")
+        except HttpError as e:
+            if e.status != 404 or "no analysis" not in e.body.lower():
+                raise
+            cs = []   # repo bez analizy code scanning
+        for a in cs:
+            rule, loc = a.get("rule") or {}, ((a.get("most_recent_instance") or {}).get("location") or {})
+            out.append({"tool": (a.get("tool") or {}).get("name", "code scanning"),
+                        "severity": (rule.get("security_severity_level") or rule.get("severity") or "").lower(),
+                        "id": rule.get("id", ""), "title": rule.get("description", ""),
+                        "where": f"{loc.get('path', '')}:{loc.get('start_line', '')}", "url": a.get("html_url", "")})
+        return out
+
     def tags(self, repo: str) -> list:
         return [t["name"] for t in self.paginate(f"{self.repo(repo)}/tags?per_page=100")]
 

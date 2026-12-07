@@ -43,6 +43,10 @@ jira:
       in_uat: In UAT Test                  # po deployu UAT; Rollback -> UAT do poprzednich wersji, Release -> Ready for UAT Deployment
       ready_for_prod: Ready for PROD       # decyzja PO (UAT sign-off); Deploy -> PROD
       done: Done                           # po deployu PROD (FV released); Rollback -> PROD wstecz, Release -> Ready for PROD
+security:
+  block_severities: [critical, high]       # otwarte alerty Dependabot / code scanning tych poziomow blokuja cut komponentu
+  warn_other: true                         # nizsze poziomy - ostrzezenie w raporcie bramki
+  on_unavailable: block                    # brak dostepu do alertow (uprawnienia App): block | warn
 orchestrator:
   timeout_minutes:
     cut: 30
