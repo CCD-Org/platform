@@ -46,7 +46,7 @@ jobs:
           FORGE_EMAIL: ${{ vars.FORGE_EMAIL }}
           FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
           FORGE_DISABLE_ANALYTICS: "1"
-        run: npx --yes @forge/cli@12 lint
+        run: npx --yes @forge/cli@16 lint
       - name: migracje
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}

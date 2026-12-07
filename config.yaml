@@ -46,7 +46,7 @@ jira:
 forge:                                     # komponenty z manifest.yml = aplikacje Atlassian Forge (deploy: forge.py)
   environments: {test: development, uat: staging, prod: production}
   product: jira
-  cli_version: "12"                        # @forge/cli (npx), gdy forge nie jest zainstalowany na runnerze
+  cli_version: "16"                        # @forge/cli (npx), gdy forge nie jest zainstalowany na runnerze
 security:
   block_cut: false                         # false: podatnosci tylko ostrzegaja (raport bramki + tabela zaleznosci); true: blokuja cut
   block_severities: [critical, high]       # poziomy wyrozniane w tabeli zaleznosci (i blokujace przy block_cut: true)
