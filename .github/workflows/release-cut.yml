@@ -43,6 +43,21 @@ jobs:
       - uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/*.tgz
+      - id: sbom
+        name: SBOM (CycloneDX) + snapshot dependency graph
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+        run: |
+          REF="refs/heads/${{ inputs.branch }}"
+          # cut = commit z main: snapshot na galaz domyslna, zeby zasilil alerty Dependabot (i widok Jira Vulnerabilities)
+          if [ "${{ inputs.mode }}" = "cut" ]; then REF="refs/heads/$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)"; fi
+          OUT="dist/${GITHUB_REPOSITORY#*/}-${{ inputs.version }}.cdx.json"
+          python .platform/scripts/cicd/sbom.py --repo "${GITHUB_REPOSITORY#*/}" --sha "${{ inputs.sha }}" --ref "$REF"             --version "${{ inputs.version }}" --out "$OUT" --submit
+          echo "path=$OUT" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest-sbom@v2
+        with:
+          subject-path: dist/*.tgz
+          sbom-path: ${{ steps.sbom.outputs.path }}
       - name: Tag + GitHub Release
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}

@@ -109,15 +109,16 @@ class GateTest(unittest.TestCase):
 
     def test_security_alerts_block_cut(self):
         def alert(sev, id_):
-            return {"tool": "Dependabot", "severity": sev, "id": id_, "title": "pkg", "where": "requirements.txt", "url": ""}
+            return {"tool": "Dependabot", "severity": sev, "id": id_, "title": f"pkg{id_[-1]} 1.0", "where": "requirements.txt", "url": ""}
         plan = {"mode": "cut", "branch": "release/0.4"}
         ctx = gate.Ctx(type("G", (), {"security_alerts": lambda s, c, ref: [alert("medium", "CVE-3"), alert("high", "CVE-2"),
                                                                              alert("critical", "CVE-1")]})(), None, self.cfg)
         rep = {"blockers": [], "warnings": []}
         gate.security_check(ctx, "app-api", plan, rep)
-        self.assertEqual([b["detail"].split(" - ")[0] for b in rep["blockers"]], ["CRITICAL CVE-1", "HIGH CVE-2"])
+        self.assertEqual([b["detail"] for b in rep["blockers"]],
+                         ["CRITICAL pkg1 1.0: 1 Critical (CVE-1)", "HIGH pkg2 1.0: 1 High (CVE-2)"])
         self.assertEqual({b["kind"] for b in rep["blockers"]}, {"security"})
-        self.assertTrue(any("MEDIUM CVE-3" in w for w in rep["warnings"]))
+        self.assertTrue(any("MEDIUM pkg3 1.0: 1 Medium (CVE-3)" in w for w in rep["warnings"]))
 
         def denied(s, c, ref):
             raise gate.HttpError(403, "Resource not accessible by integration", "u")

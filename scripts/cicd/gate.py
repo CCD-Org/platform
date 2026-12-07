@@ -14,6 +14,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import env_state  # noqa: E402
+import sbom  # noqa: E402
 from common import (GitHub, HttpError, Jira, catalog, component_deps, component_project, config, first_line,  # noqa: E402
                     fix_versions, key_project, keys_in, parse_semver, version_ge)
 
@@ -202,6 +203,11 @@ def security_check(ctx: Ctx, comp: str, plan: dict, rep: dict) -> None:
     ref = "main" if plan.get("mode") == "cut" else plan.get("branch") or "main"
     try:
         alerts = ctx.gh.security_alerts(comp, ref)
+        if plan.get("sha"):   # SBOM odcinanego commita vs GitHub Advisory DB - od razu, bez czekania na Dependabot
+            found, loose = sbom.vulnerabilities(ctx.gh, comp, plan["sha"])
+            seen = {a["id"] for a in alerts}
+            alerts += [a for a in found if a["id"] not in seen and not seen.add(a["id"])]
+            rep["warnings"] += [f"{comp}: {n} bez przypietej wersji w {sbom.MANIFEST} - poza SBOM i skanem podatnosci" for n in loose]
     except HttpError as e:
         msg = f"nie mozna odczytac alertow bezpieczenstwa (HTTP {e.status}) - App platformy potrzebuje uprawnien Dependabot alerts i Code scanning alerts: read"
         if sc.get("on_unavailable", "block") == "warn":
@@ -209,12 +215,28 @@ def security_check(ctx: Ctx, comp: str, plan: dict, rep: dict) -> None:
         else:
             rep["blockers"].append(_blocker(comp, None, None, "security", msg))
         return
-    for a in sorted(alerts, key=lambda a: (block.index(a["severity"]) if a["severity"] in block else 99, a["id"])):
-        detail = f"{a['severity'].upper()} {a['id']} - {a['title']} [{a['tool']}: {a['where']}]"
-        if a["severity"] in block:
+    # jedna pozycja na pakiet (zaleznosci) albo regule (code scanning) - z liczba CVE wg poziomu
+    order = list(dict.fromkeys(block + list(sbom.SEVERITIES)))
+    groups = {}
+    for a in alerts:
+        dep = a["where"].endswith(sbom.MANIFEST)
+        key = ("dep", sbom.norm(a["title"].split(" ")[0])) if dep else ("code", a["id"])
+        groups.setdefault(key, []).append(a)
+    rows = []
+    for (kind, name), items in groups.items():
+        items.sort(key=lambda a: (order.index(a["severity"]) if a["severity"] in order else 99, a["id"]))
+        top = items[0]["severity"]
+        counts = ", ".join(f"{sum(i['severity'] == s for i in items)} {s.capitalize()}" for s in order
+                           if any(i["severity"] == s for i in items))
+        ids = [i["id"] for i in items if i["severity"] in block] or [i["id"] for i in items]
+        shown = ", ".join(ids[:3]) + (f" +{len(ids) - 3}" if len(ids) > 3 else "")
+        what = f"{items[0]['title']}: {counts} ({shown})" if kind == "dep" else             f"{name} - {items[0]['title']} [{items[0]['tool']}: {', '.join(sorted({i['where'] for i in items}))}]"
+        rows.append((order.index(top) if top in order else 99, top, f"{top.upper()} {what}"))
+    for _, top, detail in sorted(rows):
+        if top in block:
             rep["blockers"].append(_blocker(comp, None, None, "security", detail))
-        elif sc.get("warn_other", True) and a["severity"]:
-            rep["warnings"].append(f"{comp}: otwarty alert {detail}")
+        elif sc.get("warn_other", True) and top:
+            rep["warnings"].append(f"{comp}: otwarte podatnosci {detail}")
 
 
 def _blocker(comp, item, key, kind, detail) -> dict:
