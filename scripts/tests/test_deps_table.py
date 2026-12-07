@@ -26,6 +26,9 @@ class FakeGH:
     def get_file(self, repo, path, ref="main"):
         return self.files.get((repo, path)), "sha"
 
+    def security_alerts(self, repo, ref="main"):
+        return []
+
     def branches(self, repo, prefix=""):
         return ["release/0.1"]
 
@@ -127,6 +130,20 @@ class DepsTableTest(unittest.TestCase):
         j = FakeJira({})
         self.assertEqual(deps_table.open_releases(j, config(), skip=["CCD-11"]), ["CCD-20"])
         self.assertIn('status not in ("Done", "Rejected")', j.jql)   # zamkniete i odrzucone Release pomijane
+
+
+class SecuritySectionTest(unittest.TestCase):
+    def test_security_section_warns_not_blocks(self):
+        sec = {"app-web": {"rows": [("critical", "CRITICAL Pillow < 9.0.1: 6 Critical (CVE-1)"), ("medium", "MEDIUM jinja2 < 2.11.3: 5 Medium (CVE-2)")],
+                           "loose": [], "error": None},
+               "app-api": {"rows": [], "loose": [], "error": None}}
+        lines = deps_table.security_lines(sec, config())
+        self.assertIn("nie blokuje odciecia", lines[0])
+        self.assertIn(f"* {deps_table.WAIT} app-web: CRITICAL Pillow < 9.0.1: 6 Critical (CVE-1)", lines)
+        self.assertTrue(any("nizsze poziomy" in l and "MEDIUM jinja2 < 2.11.3" in l for l in lines))
+        self.assertIn(f"* {deps_table.OK} app-api: brak otwartych podatnosci", lines)
+        hard = {**config(), "security": {**config()["security"], "block_cut": True}}
+        self.assertIn(f"* {deps_table.BAD} app-web: CRITICAL Pillow < 9.0.1: 6 Critical (CVE-1)", deps_table.security_lines(sec, hard))
 
 
 if __name__ == "__main__":

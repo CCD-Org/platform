@@ -111,8 +111,9 @@ class GateTest(unittest.TestCase):
         def alert(sev, id_):
             return {"tool": "Dependabot", "severity": sev, "id": id_, "title": f"pkg{id_[-1]} 1.0", "where": "requirements.txt", "url": ""}
         plan = {"mode": "cut", "branch": "release/0.4"}
+        cfg = {**self.cfg, "security": {**self.cfg["security"], "block_cut": True}}
         ctx = gate.Ctx(type("G", (), {"security_alerts": lambda s, c, ref: [alert("medium", "CVE-3"), alert("high", "CVE-2"),
-                                                                             alert("critical", "CVE-1")]})(), None, self.cfg)
+                                                                             alert("critical", "CVE-1")]})(), None, cfg)
         rep = {"blockers": [], "warnings": []}
         gate.security_check(ctx, "app-api", plan, rep)
         self.assertEqual([b["detail"] for b in rep["blockers"]],
@@ -123,11 +124,21 @@ class GateTest(unittest.TestCase):
         def denied(s, c, ref):
             raise gate.HttpError(403, "Resource not accessible by integration", "u")
         rep = {"blockers": [], "warnings": []}
-        gate.security_check(gate.Ctx(type("G", (), {"security_alerts": denied})(), None, self.cfg), "app-api", plan, rep)
+        gate.security_check(gate.Ctx(type("G", (), {"security_alerts": denied})(), None, cfg), "app-api", plan, rep)
         self.assertEqual([b["kind"] for b in rep["blockers"]], ["security"])     # fail-closed
         rep = {"blockers": [], "warnings": []}
         gate.security_check(ctx, "app-api", {"mode": "none"}, rep)                 # komponent bez zmian - bez sprawdzania
-        self.assertEqual(rep, {"blockers": [], "warnings": []})
+        self.assertEqual((rep["blockers"], rep["warnings"]), ([], []))
+
+    def test_security_warns_by_default(self):
+        self.assertFalse(self.cfg["security"]["block_cut"])
+        alerts = [{"tool": "Dependabot", "severity": "critical", "id": "CVE-1", "title": "pkg 1.0", "where": "requirements.txt", "url": ""}]
+        ctx = gate.Ctx(type("G", (), {"security_alerts": lambda s, c, ref: alerts})(), None, self.cfg)
+        rep = {"blockers": [], "warnings": []}
+        gate.security_check(ctx, "app-api", {"mode": "cut"}, rep)
+        self.assertEqual(rep["blockers"], [])
+        self.assertEqual(rep["warnings"], ["app-api: podatnosci CRITICAL pkg 1.0: 1 Critical (CVE-1)"])
+        self.assertEqual(rep["security"]["app-api"]["rows"], [("critical", "CRITICAL pkg 1.0: 1 Critical (CVE-1)")])
 
     def test_classify(self):
         c = self.cfg
