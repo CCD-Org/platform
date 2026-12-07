@@ -13,3 +13,6 @@ components:
 - name: app-billing
   team: team-b
   jira_project: CCD2
+- name: app-release-checks
+  team: FRG
+  jira_project: FRG
