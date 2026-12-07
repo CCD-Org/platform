@@ -43,6 +43,10 @@ jira:
       in_uat: In UAT Test                  # po deployu UAT; Rollback -> UAT do poprzednich wersji, Release -> Ready for UAT Deployment
       ready_for_prod: Ready for PROD       # decyzja PO (UAT sign-off); Deploy -> PROD
       done: Done                           # po deployu PROD (FV released); Rollback -> PROD wstecz, Release -> Ready for PROD
+forge:                                     # komponenty z manifest.yml = aplikacje Atlassian Forge (deploy: forge.py)
+  environments: {test: development, uat: staging, prod: production}
+  product: jira
+  cli_version: "12"                        # @forge/cli (npx), gdy forge nie jest zainstalowany na runnerze
 security:
   block_cut: false                         # false: podatnosci tylko ostrzegaja (raport bramki + tabela zaleznosci); true: blokuja cut
   block_severities: [critical, high]       # poziomy wyrozniane w tabeli zaleznosci (i blokujace przy block_cut: true)

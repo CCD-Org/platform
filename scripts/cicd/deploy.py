@@ -14,6 +14,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import env_state  # noqa: E402
+import forge  # noqa: E402
 from common import GitHub, config, current_repo_name, fail, http, log, now_iso, run_url, set_output  # noqa: E402
 
 
@@ -117,6 +118,8 @@ def main() -> None:
                 fail("weryfikacja attestation nie powiodla sie")
         sha = gh.commit(comp, "v" + version)["sha"]
 
+    if forge.is_forge(path):   # aplikacja Forge: prawdziwy deploy (forge deploy + install) przed zapisem env-state
+        forge.deploy(path, env)
     migrations, flags = artifact_meta(path, env)
     record = {
         "component": comp, "environment": env, "version": version, "sha": sha, "digest": digest,

@@ -30,6 +30,23 @@ jobs:
       - name: testy komponentu
         run: |
           if [ -d tests ]; then python -m unittest discover -s tests -v; else echo "brak katalogu tests"; fi
+      - name: Node (aplikacje Forge / npm)
+        if: hashFiles('package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: npm ci + testy
+        if: hashFiles('package.json') != ''
+        run: |
+          npm ci --no-audit --no-fund
+          npm test --if-present
+      - name: forge lint
+        if: hashFiles('manifest.yml') != ''
+        env:
+          FORGE_EMAIL: ${{ vars.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+          FORGE_DISABLE_ANALYTICS: "1"
+        run: npx --yes @forge/cli@12 lint
       - name: migracje
         env:
           LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}

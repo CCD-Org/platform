@@ -1,0 +1,57 @@
+import io
+import json
+import os
+import sys
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "cicd"))
+import forge  # noqa: E402
+import sbom  # noqa: E402
+from common import config  # noqa: E402
+
+LOCK = {"lockfileVersion": 3, "packages": {
+    "": {"name": "app-release-checks", "version": "0.1.0"},
+    "node_modules/@forge/api": {"version": "5.2.0"},
+    "node_modules/react": {"version": "18.3.1"},
+    "node_modules/a/node_modules/react": {"version": "17.0.2"},
+    "node_modules/jest": {"version": "29.7.0", "dev": True}}}
+
+
+def tgz(files: dict) -> Path:
+    path = Path(tempfile.mkdtemp()) / "a.tgz"
+    with tarfile.open(path, "w:gz") as tar:
+        for n, body in files.items():
+            ti = tarfile.TarInfo(n)
+            ti.size = len(body)
+            tar.addfile(ti, io.BytesIO(body))
+    return path
+
+
+class ForgeTest(unittest.TestCase):
+    def test_detects_forge_artifact(self):
+        self.assertTrue(forge.is_forge(tgz({"manifest.yml": b"app: {}", "src/index.js": b""})))
+        self.assertFalse(forge.is_forge(tgz({"src/app.py": b""})))
+
+    def test_environment_mapping(self):
+        self.assertEqual([forge.forge_env(e, config()) for e in ("test", "uat", "prod")], ["development", "staging", "production"])
+
+    def test_app_variables_and_install_args(self):
+        self.assertEqual(forge.app_variables({"FORGE_VAR_QMETRY_API_KEY": "k", "FORGE_VAR_EMPTY": "", "PATH": "x"}),
+                         {"QMETRY_API_KEY": "k"})
+        self.assertEqual(forge.install_args("x.atlassian.net", "staging", "jira", True)[:3], ["install", "--upgrade", "--site"])
+        self.assertIn("--confirm-scopes", forge.install_args("x.atlassian.net", "staging", "jira", False))
+
+    def test_npm_lock_sbom(self):
+        pk = sbom.packages_npm(json.dumps(LOCK))
+        self.assertEqual(pk, [("@forge/api", "5.2.0"), ("react", "17.0.2"), ("react", "18.3.1")])   # bez dev
+        bom = sbom.cyclonedx("app-release-checks", "0.1.0", "s", [("npm", n, v, "package-lock.json") for n, v in pk])
+        self.assertEqual(bom["components"][0]["purl"], "pkg:npm/%40forge/api@5.2.0")
+        snap = sbom.snapshot("app-release-checks", "s", "refs/heads/main", "0.1.0", [("npm", "react", "18.3.1", "package-lock.json")])
+        self.assertIn("package-lock.json", snap["manifests"])
+
+
+if __name__ == "__main__":
+    unittest.main()
