@@ -14,7 +14,7 @@ import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import env_state  # noqa: E402
-from common import (GitHub, Jira, catalog, component_deps, component_project, config, first_line,  # noqa: E402
+from common import (GitHub, HttpError, Jira, catalog, component_deps, component_project, config, first_line,  # noqa: E402
                     fix_versions, key_project, keys_in, parse_semver, version_ge)
 
 MAP_MARKER = "[platform:version-map]"
@@ -24,6 +24,7 @@ KIND_GROUP = {
     "out_of_scope": "Spoza zakresu FV (revert, flaga albo dopisanie do FV)",
     "missing": "Techniczne", "wrong_type": "Techniczne", "no_key": "Techniczne", "dependency": "Techniczne",
     "foreign_project": "Techniczne",
+    "security": "Bezpieczenstwo (napraw - Bug z widoku Vulnerabilities - albo odrzuc alert w GitHub z uzasadnieniem)",
 }
 
 
@@ -191,6 +192,31 @@ def sibling_version(ctx: Ctx, release_key: str, prov: str, fv: str):
     return None, None, None
 
 
+def security_check(ctx: Ctx, comp: str, plan: dict, rep: dict) -> None:
+    """Otwarte alerty Dependabot / code scanning o poziomie z security.block_severities blokuja odciecie komponentu.
+    Ryzyko zaakceptowane = alert odrzucony (dismissed) w GitHub z uzasadnieniem - wtedy nie jest juz otwarty."""
+    sc = ctx.cfg.get("security") or {}
+    block = [s.lower() for s in sc.get("block_severities", ["critical", "high"])]
+    if not block or plan.get("mode") == "none":
+        return
+    ref = "main" if plan.get("mode") == "cut" else plan.get("branch") or "main"
+    try:
+        alerts = ctx.gh.security_alerts(comp, ref)
+    except HttpError as e:
+        msg = f"nie mozna odczytac alertow bezpieczenstwa (HTTP {e.status}) - App platformy potrzebuje uprawnien Dependabot alerts i Code scanning alerts: read"
+        if sc.get("on_unavailable", "block") == "warn":
+            rep["warnings"].append(f"{comp}: {msg}")
+        else:
+            rep["blockers"].append(_blocker(comp, None, None, "security", msg))
+        return
+    for a in sorted(alerts, key=lambda a: (block.index(a["severity"]) if a["severity"] in block else 99, a["id"])):
+        detail = f"{a['severity'].upper()} {a['id']} - {a['title']} [{a['tool']}: {a['where']}]"
+        if a["severity"] in block:
+            rep["blockers"].append(_blocker(comp, None, None, "security", detail))
+        elif sc.get("warn_other", True) and a["severity"]:
+            rep["warnings"].append(f"{comp}: otwarty alert {detail}")
+
+
 def _blocker(comp, item, key, kind, detail) -> dict:
     return {"component": comp, "sha": (item or {}).get("sha", ""), "msg": (item or {}).get("msg", ""), "key": key or "", "kind": kind, "detail": detail}
 
@@ -236,6 +262,7 @@ def evaluate(ctx: Ctx, release_key: str) -> dict:
                 kind, detail = classify(ctx.issue(k), fv, ctx.cfg, flags)
                 if kind not in OK_KINDS:
                     rep["blockers"].append(_blocker(comp, it, k, kind, detail))
+        security_check(ctx, comp, plan, rep)
         if comp in manual and not plan["items"] and plan["mode"] != "none":
             rep["warnings"].append(f"{comp}: wskazany recznie w Release, brak zmian od ostatniego wydania")
     for comp, plan in rep["components"].items():
