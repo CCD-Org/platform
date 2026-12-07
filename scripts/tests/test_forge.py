@@ -38,6 +38,11 @@ class ForgeTest(unittest.TestCase):
     def test_environment_mapping(self):
         self.assertEqual([forge.forge_env(e, config()) for e in ("test", "uat", "prod")], ["development", "staging", "production"])
 
+    def test_variable_args_never_carry_the_value(self):
+        args = forge.variable_args("development", "QMETRY_API_KEY")
+        self.assertIn("--read-secret-value", args)
+        self.assertEqual(args[-1], "QMETRY_API_KEY")
+
     def test_app_variables_and_install_args(self):
         self.assertEqual(forge.app_variables({"FORGE_VAR_QMETRY_API_KEY": "k", "FORGE_VAR_EMPTY": "", "PATH": "x"}),
                          {"QMETRY_API_KEY": "k"})

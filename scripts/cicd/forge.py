@@ -4,7 +4,8 @@ Srodowiska platformy -> srodowiska Forge (config forge.environments): test -> de
 Kazde srodowisko instalowane na tej samej stronie Jira (FORGE_SITE) - w Jira widoczne z etykieta srodowiska.
 
 Wymagane w workflow: FORGE_EMAIL, FORGE_API_TOKEN (konto wlasciciela aplikacji), FORGE_SITE (np. x.atlassian.net).
-Zmienne aplikacji: kazda zmienna srodowiskowa FORGE_VAR_<NAZWA> -> `forge variables set --encrypt <NAZWA>` (np. klucz QMetry).
+Zmienne aplikacji: kazda zmienna srodowiskowa FORGE_VAR_<NAZWA> -> `forge variables set --encrypt --read-secret-value <NAZWA>`
+(wartosc na stdin - CLI odrzuca sekret w argumentach; nie trafia tez do logu ani listy procesow).
 """
 from __future__ import annotations
 
@@ -45,9 +46,14 @@ def install_args(site: str, fenv: str, product: str, upgrade: bool) -> list:
             "--environment", fenv, "--non-interactive", "--confirm-scopes"]
 
 
-def _run(args: list, cwd: Path, secret: str = "") -> subprocess.CompletedProcess:
+def variable_args(fenv: str, name: str) -> list:
+    """Sekret podawany na stdin (--read-secret-value), nigdy jako argument."""
+    return ["variables", "set", "--encrypt", "--read-secret-value", "--environment", fenv, name]
+
+
+def _run(args: list, cwd: Path, secret: str = "", stdin: str | None = None) -> subprocess.CompletedProcess:
     shown = " ".join(a if a != secret or not secret else "***" for a in args)
-    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, input=stdin)
     out = (r.stdout + r.stderr)
     log(f"$ {shown} -> {r.returncode}\n{(out.replace(secret, '***') if secret else out)[-2500:]}")
     return r
@@ -76,7 +82,7 @@ def deploy(artifact: Path, env: str) -> None:
     forge = cli()
     os.environ.setdefault("FORGE_DISABLE_ANALYTICS", "1")
     for name, value in app_variables().items():
-        if _run([*forge, "variables", "set", "--encrypt", "--environment", fenv, name, value], work, secret=value).returncode != 0:
+        if _run([*forge, *variable_args(fenv, name)], work, secret=value, stdin=value).returncode != 0:
             fail(f"forge variables set {name} nieudane")
     if _run([*forge, "deploy", "--environment", fenv, "--non-interactive"], work).returncode != 0:
         fail(f"forge deploy -e {fenv} nieudany")
