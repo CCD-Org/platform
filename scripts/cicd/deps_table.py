@@ -30,16 +30,20 @@ def satisfied(version, minv: str) -> bool:
 
 
 def release_components(ctx: gate.Ctx, key: str):
-    """-> (zrodlo, {komponent: {version, ref, keys, bad}}); bad = {klucz: opis} dla zadan, ktore blokuja (tylko szkic)."""
+    """-> (zrodlo, {komponent: {version, ref, keys, bad, security}}); bad = {klucz: opis} dla zadan, ktore blokuja (tylko szkic);
+    security = gate.security_findings (po odcieciu - dla galezi release/*)."""
     vmap = gate.read_version_map(ctx.jira, key)
     if vmap:
-        return "mapa wersji", {c: {"version": v["version"], "ref": v["branch"], "keys": list(v.get("keys") or []), "bad": {}}
+        return "mapa wersji", {c: {"version": v["version"], "ref": v["branch"], "keys": list(v.get("keys") or []), "bad": {},
+                                   "security": gate.security_findings(ctx, c, {"mode": "patch", "branch": v["branch"],
+                                                                               "sha": v["branch"]})}
                                for c, v in vmap.items()}
     rep = gate.evaluate(ctx, key)
     comps = {}
     for c, p in rep["components"].items():
         bad = {b["key"]: b["detail"] for b in rep["blockers"] if b["component"] == c and b["key"]}
-        comps[c] = {"version": p["version"], "ref": p["sha"] or "main", "keys": list(p.get("keys") or []), "bad": bad}
+        comps[c] = {"version": p["version"], "ref": p["sha"] or "main", "keys": list(p.get("keys") or []), "bad": bad,
+                    "security": rep.get("security", {}).get(c)}
     return "szkic z main (przed odcieciem)", comps
 
 
@@ -123,7 +127,30 @@ def build(ctx: gate.Ctx, key: str) -> dict:
             rows.append({**base, "requires": NONE, "where": NONE, "tasks": NONE, "state": f"{OK} brak zaleznosci"})
         for prov, minv in deps[c]:
             rows.append({**base, **dep_row(ctx, comps, fv, owners, project, prov, minv, env, key)})
-    return {"release": key, "fv": fv, "source": source, "order": order, "rows": rows}
+    sec = {c: comps[c].get("security") for c in order if comps[c].get("security")}
+    return {"release": key, "fv": fv, "source": source, "order": order, "rows": rows, "security": sec}
+
+
+def security_lines(sec: dict, cfg: dict) -> list:
+    """Sekcja podatnosci pod tabela - informacja, nie blokuje odciecia (security.block_cut: false)."""
+    block = [s.lower() for s in (cfg.get("security") or {}).get("block_severities", ["critical", "high"])]
+    hard = bool((cfg.get("security") or {}).get("block_cut", False))
+    lines = []
+    for c, f in sec.items():
+        if f.get("error"):
+            lines.append(f"* {WAIT} {c}: {f['error']}")
+        for top, detail in f.get("rows", []):
+            if top in block:
+                lines.append(f"* {BAD if hard else WAIT} {c}: {detail}")
+        rest = [d for top, d in f.get("rows", []) if top not in block]
+        if rest:
+            lines.append(f"* {c}: nizsze poziomy - {len(rest)} pakiet(y)/regul(y): {'; '.join(d.split(' - ')[0] if ' [' in d else d.split(':')[0] for d in rest)}")
+        if not f.get("error") and not f.get("rows"):
+            lines.append(f"* {OK} {c}: brak otwartych podatnosci")
+    if not lines:
+        return []
+    head = "odciecie zablokowane" if hard and any(BAD in l for l in lines) else "nie blokuje odciecia - napraw: Bug z Jira > Development > Vulnerabilities"
+    return [f"*Bezpieczenstwo ({head}):*"] + lines
 
 
 def render(t: dict) -> str:
@@ -135,7 +162,8 @@ def render(t: dict) -> str:
         lines.append(f"|{r['n']}|{r['component']}|{r['version']}|{r['own_tasks']}|{r['requires']}|{r['where']}|{r['tasks']}|{r['state']}|")
     if t["order"]:
         lines.append(f"Kolejnosc wdrozenia: {' -> '.join(t['order'])}; rollback w odwrotnej kolejnosci.")
-    lines.append(f"Legenda: {OK} spelnione, {WAIT} zalezy od kolejnosci / innego wydania, {BAD} blokuje.")
+    lines += security_lines(t.get("security") or {}, config())
+    lines.append(f"Legenda: {OK} spelnione, {WAIT} zalezy od kolejnosci / innego wydania albo ostrzezenie, {BAD} blokuje.")
     return "\n".join(lines)
 
 

@@ -193,29 +193,25 @@ def sibling_version(ctx: Ctx, release_key: str, prov: str, fv: str):
     return None, None, None
 
 
-def security_check(ctx: Ctx, comp: str, plan: dict, rep: dict) -> None:
-    """Otwarte alerty Dependabot / code scanning o poziomie z security.block_severities blokuja odciecie komponentu.
-    Ryzyko zaakceptowane = alert odrzucony (dismissed) w GitHub z uzasadnieniem - wtedy nie jest juz otwarty."""
+def security_findings(ctx: Ctx, comp: str, plan: dict) -> dict:
+    """Otwarte podatnosci komponentu: Dependabot / code scanning + SBOM commita vs GitHub Advisory DB.
+    -> {"rows": [(poziom, opis)] od najgorszych - jedna pozycja na pakiet albo regule, "loose": [nieprzypiete], "error": str|None}"""
     sc = ctx.cfg.get("security") or {}
-    block = [s.lower() for s in sc.get("block_severities", ["critical", "high"])]
-    if not block or plan.get("mode") == "none":
-        return
+    block = [s_.lower() for s_ in sc.get("block_severities", ["critical", "high"])]
+    out = {"rows": [], "loose": [], "error": None}
+    if plan.get("mode") == "none":
+        return out
     ref = "main" if plan.get("mode") == "cut" else plan.get("branch") or "main"
     try:
         alerts = ctx.gh.security_alerts(comp, ref)
-        if plan.get("sha"):   # SBOM odcinanego commita vs GitHub Advisory DB - od razu, bez czekania na Dependabot
-            found, loose = sbom.vulnerabilities(ctx.gh, comp, plan["sha"])
+        if plan.get("sha"):   # SBOM odcinanego commita - od razu, bez czekania na Dependabot
+            found, out["loose"] = sbom.vulnerabilities(ctx.gh, comp, plan["sha"])
             seen = {a["id"] for a in alerts}
             alerts += [a for a in found if a["id"] not in seen and not seen.add(a["id"])]
-            rep["warnings"] += [f"{comp}: {n} bez przypietej wersji w {sbom.MANIFEST} - poza SBOM i skanem podatnosci" for n in loose]
     except HttpError as e:
-        msg = f"nie mozna odczytac alertow bezpieczenstwa (HTTP {e.status}) - App platformy potrzebuje uprawnien Dependabot alerts i Code scanning alerts: read"
-        if sc.get("on_unavailable", "block") == "warn":
-            rep["warnings"].append(f"{comp}: {msg}")
-        else:
-            rep["blockers"].append(_blocker(comp, None, None, "security", msg))
-        return
-    # jedna pozycja na pakiet (zaleznosci) albo regule (code scanning) - z liczba CVE wg poziomu
+        out["error"] = (f"nie mozna odczytac alertow bezpieczenstwa (HTTP {e.status}) - App platformy potrzebuje "
+                        f"uprawnien Dependabot alerts i Code scanning alerts: read")
+        return out
     order = list(dict.fromkeys(block + list(sbom.SEVERITIES)))
     groups = {}
     for a in alerts:
@@ -226,17 +222,37 @@ def security_check(ctx: Ctx, comp: str, plan: dict, rep: dict) -> None:
     for (kind, name), items in groups.items():
         items.sort(key=lambda a: (order.index(a["severity"]) if a["severity"] in order else 99, a["id"]))
         top = items[0]["severity"]
-        counts = ", ".join(f"{sum(i['severity'] == s for i in items)} {s.capitalize()}" for s in order
-                           if any(i["severity"] == s for i in items))
+        counts = ", ".join(f"{sum(i['severity'] == s_ for i in items)} {s_.capitalize()}" for s_ in order
+                           if any(i["severity"] == s_ for i in items))
         ids = [i["id"] for i in items if i["severity"] in block] or [i["id"] for i in items]
         shown = ", ".join(ids[:3]) + (f" +{len(ids) - 3}" if len(ids) > 3 else "")
-        what = f"{items[0]['title']}: {counts} ({shown})" if kind == "dep" else             f"{name} - {items[0]['title']} [{items[0]['tool']}: {', '.join(sorted({i['where'] for i in items}))}]"
+        what = f"{items[0]['title']}: {counts} ({shown})" if kind == "dep" else \
+            f"{name} - {items[0]['title']} [{items[0]['tool']}: {', '.join(sorted({i['where'] for i in items}))}]"
         rows.append((order.index(top) if top in order else 99, top, f"{top.upper()} {what}"))
-    for _, top, detail in sorted(rows):
-        if top in block:
+    out["rows"] = [(top, detail) for _, top, detail in sorted(rows) if top]
+    return out
+
+
+def security_check(ctx: Ctx, comp: str, plan: dict, rep: dict) -> None:
+    """security.block_cut: true - poziomy z block_severities blokuja odciecie; false (domyslnie) - tylko ostrzezenia
+    (widoczne tez w tabeli zaleznosci). Akceptacja ryzyka = odrzucenie alertu w GitHub z uzasadnieniem."""
+    sc = ctx.cfg.get("security") or {}
+    block = [s_.lower() for s_ in sc.get("block_severities", ["critical", "high"])]
+    hard = bool(sc.get("block_cut", False))
+    f = security_findings(ctx, comp, plan)
+    rep.setdefault("security", {})[comp] = f
+    rep["warnings"] += [f"{comp}: {n} bez przypietej wersji w {sbom.MANIFEST} - poza SBOM i skanem podatnosci" for n in f["loose"]]
+    if f["error"]:
+        if hard and sc.get("on_unavailable", "block") == "block":
+            rep["blockers"].append(_blocker(comp, None, None, "security", f["error"]))
+        else:
+            rep["warnings"].append(f"{comp}: {f['error']}")
+        return
+    for top, detail in f["rows"]:
+        if top in block and hard:
             rep["blockers"].append(_blocker(comp, None, None, "security", detail))
-        elif sc.get("warn_other", True) and top:
-            rep["warnings"].append(f"{comp}: otwarte podatnosci {detail}")
+        elif top in block or sc.get("warn_other", True):
+            rep["warnings"].append(f"{comp}: podatnosci {detail}")
 
 
 def _blocker(comp, item, key, kind, detail) -> dict:

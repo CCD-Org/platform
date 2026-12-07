@@ -51,7 +51,9 @@ class SbomTest(unittest.TestCase):
                ("urllib3%401.26.4", {"ghsa_id": "GHSA-old", "severity": "high", "withdrawn_at": "2024-01-01"})]
         gh = FakeGH({("app-api", "requirements.txt", "s1"): REQ}, adv)
         rep = {"blockers": [], "warnings": []}
-        gate.security_check(gate.Ctx(gh, None, config()), "app-api", {"mode": "cut", "sha": "s1"}, rep)
+        cfg = config()
+        gate.security_check(gate.Ctx(gh, None, {**cfg, "security": {**cfg["security"], "block_cut": True}}),
+                            "app-api", {"mode": "cut", "sha": "s1"}, rep)
         self.assertEqual([b["detail"] for b in rep["blockers"]],     # CVE z Dependabot i SBOM liczony raz, pakiet = 1 pozycja
                          ["CRITICAL pyyaml < 5.4: 1 Critical (CVE-2020-14343)", "HIGH urllib3 1.26.4: 1 High (CVE-2023-43804)"])
         self.assertTrue(any("Jinja2 bez przypietej wersji" in w for w in rep["warnings"]))
