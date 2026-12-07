@@ -40,6 +40,9 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r .platform/requirements.txt
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
       - uses: actions/download-artifact@v4
         with:
           name: build
@@ -53,6 +56,10 @@ jobs:
       - id: deploy
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          FORGE_EMAIL: ${{ vars.FORGE_EMAIL }}
+          FORGE_API_TOKEN: ${{ secrets.FORGE_API_TOKEN }}
+          FORGE_SITE: ${{ vars.FORGE_SITE }}
+          FORGE_VAR_QMETRY_API_KEY: ${{ secrets.QMETRY_API_KEY }}
         run: >
           python .platform/scripts/cicd/deploy.py --env test --component "${GITHUB_REPOSITORY#*/}"
           --version "${{ needs.build.outputs.version }}" --file "dist/${{ needs.build.outputs.file }}"

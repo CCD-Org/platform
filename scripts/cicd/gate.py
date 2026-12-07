@@ -215,7 +215,7 @@ def security_findings(ctx: Ctx, comp: str, plan: dict) -> dict:
     order = list(dict.fromkeys(block + list(sbom.SEVERITIES)))
     groups = {}
     for a in alerts:
-        dep = a["where"].endswith(sbom.MANIFEST)
+        dep = a["where"].endswith(tuple(sbom.MANIFESTS))
         key = ("dep", sbom.norm(a["title"].split(" ")[0])) if dep else ("code", a["id"])
         groups.setdefault(key, []).append(a)
     rows = []
