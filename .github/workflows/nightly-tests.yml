@@ -1,0 +1,93 @@
+# Co noc: testy automatyczne na main kazdego komponentu z katalogu -> JUnit -> QMetry (cykl "Daily <komponent> - <data>").
+# Zrodlo danych aplikacji Forge "Test trends" (FRG-4). Reczne uruchomienie: wybrane komponenty i data (np. powtorka dnia).
+name: nightly-tests
+on:
+  schedule:
+    - cron: "30 2 * * *"
+  workflow_dispatch:
+    inputs:
+      components: {description: "Komponenty (przecinek); puste = caly katalog", required: false, default: ""}
+permissions:
+  contents: read
+concurrency:
+  group: nightly-tests
+  cancel-in-progress: false
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      components: ${{ steps.m.outputs.components }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements.txt
+      - id: m
+        env:
+          ONLY: ${{ inputs.components }}
+        run: python scripts/cicd/qmetry_report.py matrix --only "$ONLY"
+  tests:
+    needs: plan
+    if: needs.plan.outputs.components != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        component: ${{ fromJSON(needs.plan.outputs.components) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: .platform
+      - id: app
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ vars.PLATFORM_APP_ID }}
+          private-key: ${{ secrets.PLATFORM_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ matrix.component }}
+      - uses: actions/checkout@v4
+        with:
+          repository: ${{ github.repository_owner }}/${{ matrix.component }}
+          ref: main
+          token: ${{ steps.app.outputs.token }}
+          path: comp
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r .platform/requirements.txt
+      - name: testy Pythona (unittest -> JUnit)
+        continue-on-error: true
+        working-directory: comp
+        run: python ../.platform/scripts/cicd/junit.py --out ../reports/python.xml
+      - name: Node
+        if: hashFiles('comp/package.json') != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: testy Node (node --test -> JUnit)
+        if: hashFiles('comp/package.json') != ''
+        continue-on-error: true
+        working-directory: comp
+        run: |
+          npm ci --no-audit --no-fund
+          if grep -Eq '"test": *"node --test' package.json; then
+            node --test --test-reporter=spec --test-reporter-destination=stdout \
+              --test-reporter=junit --test-reporter-destination=../reports/node.xml
+          else
+            echo "::notice::${{ matrix.component }}: skrypt test inny niz 'node --test' - bez raportu JUnit"
+          fi
+      - name: QMetry - cykl dnia
+        env:
+          QMETRY_API_KEY: ${{ secrets.QMETRY_API_KEY }}
+          COMP: ${{ matrix.component }}
+        run: |
+          mkdir -p reports
+          python .platform/scripts/cicd/qmetry_report.py push --component "$COMP" --reports reports \
+            --sha "$(git -C comp rev-parse HEAD)"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: junit-${{ matrix.component }}
+          path: reports/
+          if-no-files-found: ignore
