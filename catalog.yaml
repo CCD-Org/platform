@@ -16,3 +16,6 @@ components:
 - name: app-release-checks
   team: FRG
   jira_project: FRG
+- name: app-test-trends
+  team: FRG
+  jira_project: FRG
