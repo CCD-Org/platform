@@ -57,3 +57,6 @@ orchestrator:
     cut: 30
     uat: 30
     prod: 240                              # obejmuje czekanie na zatwierdzenie w Environment prod
+qmetry:                                    # QMetry (QTM4J Cloud, EU) - wyniki testow automatycznych (nightly-tests.yml, qmetry_report.py)
+  api: https://eu-qtm4j-cloud.qmetry.com/rest/api/latest
+  projects: {CCD: 10004, CCD2: 10005, FRG: 10007}   # projekt Jira zespolu -> id projektu w QMetry (brak = bez raportu)
