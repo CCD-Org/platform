@@ -39,6 +39,7 @@ jobs:
         if: hashFiles('package.json') != ''
         run: |
           npm ci --no-audit --no-fund
+          npm run build --if-present
           npm test --if-present
       - name: forge lint
         if: hashFiles('manifest.yml') != ''

@@ -9,6 +9,7 @@ Zmienne aplikacji: kazda zmienna srodowiskowa FORGE_VAR_<NAZWA> -> `forge variab
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -51,6 +52,14 @@ def variable_args(fenv: str, name: str) -> list:
     return ["variables", "set", "--encrypt", "--read-secret-value", "--environment", fenv, name]
 
 
+def has_build(work: Path) -> bool:
+    """Aplikacja z krokiem budowania (np. statyczny frontend Custom UI / Frame): skrypt "build" w package.json."""
+    pkg = work / "package.json"
+    if not pkg.is_file():
+        return False
+    return bool((json.loads(pkg.read_text(encoding="utf-8")).get("scripts") or {}).get("build"))
+
+
 def _run(args: list, cwd: Path, secret: str = "", stdin: str | None = None) -> subprocess.CompletedProcess:
     shown = " ".join(a if a != secret or not secret else "***" for a in args)
     r = subprocess.run(args, cwd=cwd, capture_output=True, text=True, input=stdin)
@@ -67,7 +76,7 @@ def cli() -> list:
 
 
 def deploy(artifact: Path, env: str) -> None:
-    """Rozpakuj artefakt, npm ci, zmienne aplikacji, forge deploy + install/upgrade na FORGE_SITE. Blad -> fail()."""
+    """Rozpakuj artefakt, npm ci (+ npm run build, jesli jest), zmienne aplikacji, forge deploy + install/upgrade na FORGE_SITE. Blad -> fail()."""
     missing = [n for n in ("FORGE_EMAIL", "FORGE_API_TOKEN", "FORGE_SITE") if not os.environ.get(n)]
     if missing:
         fail(f"deploy Forge: brak {', '.join(missing)} (zmienne / sekrety organizacji)")
@@ -79,6 +88,8 @@ def deploy(artifact: Path, env: str) -> None:
         tar.extractall(work, filter="data")
     if _run(["npm", "ci", "--no-audit", "--no-fund"], work).returncode != 0:
         fail("npm ci nieudane")
+    if has_build(work) and _run(["npm", "run", "build"], work).returncode != 0:   # wynik builda nie jest w artefakcie (git ls-files)
+        fail("npm run build nieudany")
     forge = cli()
     os.environ.setdefault("FORGE_DISABLE_ANALYTICS", "1")
     for name, value in app_variables().items():

@@ -49,6 +49,15 @@ class ForgeTest(unittest.TestCase):
         self.assertEqual(forge.install_args("x.atlassian.net", "staging", "jira", True)[:3], ["install", "--upgrade", "--site"])
         self.assertIn("--confirm-scopes", forge.install_args("x.atlassian.net", "staging", "jira", False))
 
+    def test_build_step_only_when_defined(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            self.assertFalse(forge.has_build(work))
+            (work / "package.json").write_text(json.dumps({"scripts": {"test": "node --test"}}), encoding="utf-8")
+            self.assertFalse(forge.has_build(work))
+            (work / "package.json").write_text(json.dumps({"scripts": {"build": "node scripts/build-chart.mjs"}}), encoding="utf-8")
+            self.assertTrue(forge.has_build(work))
+
     def test_npm_lock_sbom(self):
         pk = sbom.packages_npm(json.dumps(LOCK))
         self.assertEqual(pk, [("@forge/api", "5.2.0"), ("react", "17.0.2"), ("react", "18.3.1")])   # bez dev
