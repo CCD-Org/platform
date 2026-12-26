@@ -22,3 +22,6 @@ components:
 - name: app-work-attributes
   team: FRG
   jira_project: FRG
+- name: app-burnup
+  team: FRG
+  jira_project: FRG
