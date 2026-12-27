@@ -25,3 +25,6 @@ components:
 - name: app-burnup
   team: FRG
   jira_project: FRG
+- name: app-sprint-summary
+  team: FRG
+  jira_project: FRG
