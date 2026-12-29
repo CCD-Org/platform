@@ -10,9 +10,9 @@ from common import config  # noqa: E402
 JC = config()["jira"]
 
 
-def issue(key, itype="Story", status=JC["ready_for_uat"], fvs=("R1",), labels=()):
+def issue(key, itype="Story", status=JC["ready_for_uat"], fvs=("R1",), labels=(), released=()):
     return {"key": key, "fields": {"issuetype": {"name": itype}, "status": {"name": status},
-                                   "fixVersions": [{"name": v} for v in fvs], "labels": list(labels)}}
+                                   "fixVersions": [{"name": v, "released": v in released} for v in fvs], "labels": list(labels)}}
 
 
 class GateTest(unittest.TestCase):
@@ -156,6 +156,11 @@ class GateTest(unittest.TestCase):
         self.assertEqual(gate.classify(issue("A-1", fvs=("R2",)), "R1", c, {})[0], "out_of_scope")
         self.assertEqual(gate.classify(issue("A-1", itype="Task"), "R1", c, {})[0], "wrong_type")
         self.assertEqual(gate.classify(None, "R1", c, {})[0], "missing")
+        # poprawka z main juz wdrozona backportem w poprzednim (wydanym) wydaniu - nie blokuje kolejnego odciecia
+        self.assertEqual(gate.classify(issue("A-1", itype="Bug", status=JC["in_prod"], fvs=("R0",), released=("R0",)), "R1", c, {})[0], "shipped")
+        # wydana FV, ale zadanie nie Done albo FV niewydana -> nadal spoza zakresu
+        self.assertEqual(gate.classify(issue("A-1", status=JC["in_uat"], fvs=("R0",), released=("R0",)), "R1", c, {})[0], "out_of_scope")
+        self.assertEqual(gate.classify(issue("A-1", status=JC["in_prod"], fvs=("R0",)), "R1", c, {})[0], "out_of_scope")
 
     def test_flag(self):
         c = self.cfg
