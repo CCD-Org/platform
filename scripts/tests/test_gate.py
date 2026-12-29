@@ -126,6 +126,13 @@ class GateTest(unittest.TestCase):
         rep = {"blockers": [], "warnings": []}
         gate.security_check(gate.Ctx(type("G", (), {"security_alerts": denied})(), None, cfg), "app-api", plan, rep)
         self.assertEqual([b["kind"] for b in rep["blockers"]], ["security"])     # fail-closed
+        self.assertIn("uprawnien", rep["blockers"][0]["detail"])
+
+        def disabled(s, c, ref):
+            raise gate.HttpError(403, '{"message":"Dependabot alerts are disabled for this repository."}', "u")
+        rep = {"blockers": [], "warnings": []}
+        gate.security_check(gate.Ctx(type("G", (), {"security_alerts": disabled})(), None, cfg), "app-x", plan, rep)
+        self.assertIn("Dependabot alerts wylaczone w repo app-x", rep["blockers"][0]["detail"])
         rep = {"blockers": [], "warnings": []}
         gate.security_check(ctx, "app-api", {"mode": "none"}, rep)                 # komponent bez zmian - bez sprawdzania
         self.assertEqual((rep["blockers"], rep["warnings"]), ([], []))

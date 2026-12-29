@@ -196,12 +196,17 @@ def create() -> None:
         gh.req("PATCH", f"{gh.repo(name)}/code-scanning/default-setup", {"state": "configured"})
     except HttpError as e:
         log(f"::warning::CodeQL default setup nie wlaczony ({e.status})")
+    try:   # Dependabot alerts - bramka wydania czyta je dla kazdego komponentu (gate.security_findings)
+        gh.req("PUT", f"{gh.repo(name)}/vulnerability-alerts")
+    except HttpError as e:
+        log(f"::warning::Dependabot alerts nie wlaczone ({e.status}) - wlacz: Settings > Advanced Security > Dependabot alerts")
     jira.ensure_component(project, name)
     add_to_catalog(gh, name, team, project)
     if issue:
         gh.comment_issue(gc["platform_repo"], issue, (
             f"Komponent **{name}** gotowy: https://github.com/{gh.owner}/{name}\n\n"
             "- [x] repo z szablonu (publiczne), placeholdery\n- [x] squash merge, topic `platform-component`\n"
+            "- [x] code scanning (CodeQL) i Dependabot alerts\n"
             "- [x] rulesets `platform-main`, `platform-release`\n- [x] environments test / uat / prod\n"
             f"- [x] komponent Jira w projekcie {project}\n- [x] wpis w `catalog.yaml` (wlasciciel: {project})\n\nPierwszy merge do `main` wdrozy komponent na TEST."))
         gh.req("PATCH", f"{gh.repo(gc['platform_repo'])}/issues/{issue}", {"state": "closed"})
