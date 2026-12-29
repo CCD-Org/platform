@@ -49,6 +49,18 @@ class ForgeTest(unittest.TestCase):
         self.assertEqual(forge.install_args("x.atlassian.net", "staging", "jira", True)[:3], ["install", "--upgrade", "--site"])
         self.assertIn("--confirm-scopes", forge.install_args("x.atlassian.net", "staging", "jira", False))
 
+    def test_only_declared_variables_are_set_others_unset(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(forge.declared_variables(Path(d)), [])                       # brak component.yaml
+            Path(d, "component.yaml").write_text("name: app-x\nforgeVariables: [QMETRY_API_KEY]\n", encoding="utf-8")
+            self.assertEqual(forge.declared_variables(Path(d)), ["QMETRY_API_KEY"])
+        avail = {"QMETRY_API_KEY": "k", "OTHER": "o"}
+        self.assertEqual(forge.plan_variables(["QMETRY_API_KEY"], avail), ({"QMETRY_API_KEY": "k"}, ["OTHER"]))
+        self.assertEqual(forge.plan_variables([], avail), ({}, ["OTHER", "QMETRY_API_KEY"]))   # app bez zmiennych: usun wszystkie
+        with self.assertRaises(SystemExit):
+            forge.plan_variables(["MISSING"], avail)
+        self.assertEqual(forge.unset_args("production", "OTHER"), ["variables", "unset", "--environment", "production", "OTHER"])
+
     def test_npm_lock_sbom(self):
         pk = sbom.packages_npm(json.dumps(LOCK))
         self.assertEqual(pk, [("@forge/api", "5.2.0"), ("react", "17.0.2"), ("react", "18.3.1")])   # bez dev
