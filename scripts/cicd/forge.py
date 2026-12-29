@@ -4,8 +4,11 @@ Srodowiska platformy -> srodowiska Forge (config forge.environments): test -> de
 Kazde srodowisko instalowane na tej samej stronie Jira (FORGE_SITE) - w Jira widoczne z etykieta srodowiska.
 
 Wymagane w workflow: FORGE_EMAIL, FORGE_API_TOKEN (konto wlasciciela aplikacji), FORGE_SITE (np. x.atlassian.net).
-Zmienne aplikacji: kazda zmienna srodowiskowa FORGE_VAR_<NAZWA> -> `forge variables set --encrypt --read-secret-value <NAZWA>`
-(wartosc na stdin - CLI odrzuca sekret w argumentach; nie trafia tez do logu ani listy procesow).
+Zmienne aplikacji: workflow udostepnia zmienne FORGE_VAR_<NAZWA> (sekrety organizacji), ale aplikacja dostaje TYLKO te,
+ktore deklaruje w component.yaml (`forgeVariables: [NAZWA, ...]`) -> `forge variables set --encrypt --read-secret-value <NAZWA>`
+(wartosc na stdin - CLI odrzuca sekret w argumentach; nie trafia tez do logu ani listy procesow). Zmienne platformy, ktorych
+aplikacja nie deklaruje, sa z jej srodowiska Forge usuwane (`forge variables unset`) - aplikacja nie przechowuje
+niepotrzebnych sekretow (np. klucza QMetry na stronie klienta). Brak deklarowanej zmiennej w workflow = blad deploy.
 """
 from __future__ import annotations
 
@@ -15,6 +18,8 @@ import subprocess
 import tarfile
 import tempfile
 from pathlib import Path
+
+import yaml
 
 from common import config, fail, log
 
@@ -37,8 +42,27 @@ def forge_env(env: str, cfg: dict | None = None) -> str:
 
 
 def app_variables(environ=None) -> dict:
+    """Wszystkie zmienne, ktore platforma moze przekazac aplikacjom (FORGE_VAR_*, niepuste)."""
     environ = os.environ if environ is None else environ
     return {k[len(VAR_PREFIX):]: v for k, v in environ.items() if k.startswith(VAR_PREFIX) and v}
+
+
+def declared_variables(app_dir: Path) -> list:
+    """forgeVariables z component.yaml aplikacji (brak pliku / klucza = zadnych zmiennych)."""
+    f = app_dir / "component.yaml"
+    data = (yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None) or {}
+    names = data.get("forgeVariables") or []
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+        fail("component.yaml: forgeVariables musi byc lista nazw zmiennych")
+    return names
+
+
+def plan_variables(declared: list, available: dict) -> tuple:
+    """-> (do ustawienia {nazwa: wartosc}, do usuniecia [nazwy]). Usuwane tylko zmienne znane platformie."""
+    missing = [n for n in declared if n not in available]
+    if missing:
+        fail(f"aplikacja deklaruje zmienne Forge bez wartosci w workflow: {', '.join(missing)} (FORGE_VAR_<NAZWA>)")
+    return {n: available[n] for n in declared}, sorted(n for n in available if n not in declared)
 
 
 def install_args(site: str, fenv: str, product: str, upgrade: bool) -> list:
@@ -49,6 +73,10 @@ def install_args(site: str, fenv: str, product: str, upgrade: bool) -> list:
 def variable_args(fenv: str, name: str) -> list:
     """Sekret podawany na stdin (--read-secret-value), nigdy jako argument."""
     return ["variables", "set", "--encrypt", "--read-secret-value", "--environment", fenv, name]
+
+
+def unset_args(fenv: str, name: str) -> list:
+    return ["variables", "unset", "--environment", fenv, name]
 
 
 def _run(args: list, cwd: Path, secret: str = "", stdin: str | None = None) -> subprocess.CompletedProcess:
@@ -91,9 +119,14 @@ def deploy(artifact: Path, env: str) -> None:
         fail("npm ci nieudane")
     forge = cli()
     os.environ.setdefault("FORGE_DISABLE_ANALYTICS", "1")
-    for name, value in app_variables().items():
+    to_set, to_unset = plan_variables(declared_variables(work), app_variables())
+    for name, value in to_set.items():
         if _run([*forge, *variable_args(fenv, name)], work, secret=value, stdin=value).returncode != 0:
             fail(f"forge variables set {name} nieudane")
+    for name in to_unset:
+        # niezadeklarowana zmienna platformy: usun, jesli zostala z wczesniejszych deployow (brak zmiennej = tylko log)
+        if _run([*forge, *unset_args(fenv, name)], work).returncode != 0:
+            log(f"{name}: brak w srodowisku {fenv} - nic do usuniecia")
     if _run([*forge, *deploy_args(fenv)], work).returncode != 0:
         fail(f"forge deploy -e {fenv} nieudany")
     if _run([*forge, *install_args(site, fenv, product, upgrade=True)], work).returncode != 0:
