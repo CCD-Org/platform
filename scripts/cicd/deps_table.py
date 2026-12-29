@@ -198,13 +198,28 @@ def refresh_safe(ctx: gate.Ctx, keys: list) -> None:
             log(f"::warning::tabela zaleznosci {k}: {e}")
 
 
+DEPS_WORKFLOW = "deps.yml"
+
+
+def dispatch(gh: GitHub, cfg: dict, release_key: str = "") -> None:
+    """Odswiezenie przez workflow deps platformy (debounce + cache ETag) zamiast liczenia w miejscu - seria zdarzen
+    = jedno odswiezenie. Pusty klucz = wszystkie otwarte Release."""
+    gh.dispatch(cfg["github"]["platform_repo"], DEPS_WORKFLOW, "main", {"release_key": release_key})
+    log(f"tabela zaleznosci: zlecono odswiezenie ({release_key or 'otwarte Release'})")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--release", action="append", default=[])
     ap.add_argument("--open", action="store_true", help="wszystkie otwarte Release")
     ap.add_argument("--print", action="store_true", help="bez zapisu do Jira")
+    ap.add_argument("--dispatch", action="store_true", help="zlec workflow deps (podane --release albo otwarte Release)")
     a = ap.parse_args()
     cfg = config()
+    if a.dispatch:
+        for k in a.release or [""]:
+            dispatch(GitHub(), cfg, k)
+        return
     ctx = gate.Ctx(GitHub(), Jira(), cfg)
     keys = list(a.release) + (open_releases(ctx.jira, cfg, skip=a.release) if a.open else [])
     if not keys:

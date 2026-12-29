@@ -195,6 +195,8 @@ def sibling_version(ctx: Ctx, release_key: str, prov: str, fv: str):
 
 def security_error(comp: str, e: HttpError) -> str:
     """Powod braku alertow: wylaczone w repo (403 "... alerts are disabled") albo brak uprawnien App."""
+    if "osv.dev" in (e.url or ""):
+        return f"nie mozna sprawdzic SBOM w OSV.dev (HTTP {e.status}) - sprobuj ponownie pozniej"
     if e.status == 403 and "alerts are disabled" in (e.body or "").lower():
         return (f"Dependabot alerts wylaczone w repo {comp} - wlacz: Settings > Advanced Security > Dependabot alerts "
                 f"(onboarding wlacza je dla nowych komponentow)")

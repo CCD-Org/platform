@@ -105,12 +105,13 @@ class Orchestrator:
 
     def refresh_deps(self, key: str, kind: str) -> None:
         """Tabela zaleznosci po akcji: ten Release; po deploy/rollback tez pozostale otwarte (zmienil sie UAT/PROD).
-        Nigdy nie przerywa akcji."""
+        Przez workflow deps (debounce, cache ETag) - nie zuzywa limitu API w akcji. Nigdy nie przerywa akcji."""
         try:
             if self.dry or not self.jc["release"].get("deps_field"):
                 return
-            others = deps_table.open_releases(self.jira, self.cfg, skip=[key]) if kind != "cut" else []
-            deps_table.refresh_safe(gate.Ctx(self.gh, self.jira, self.cfg), [key] + others)
+            deps_table.dispatch(self.gh, self.cfg, key)
+            if kind != "cut":
+                deps_table.dispatch(self.gh, self.cfg, "")
         except Exception as e:  # noqa: BLE001
             log(f"::warning::tabela zaleznosci: {e}")
 

@@ -1,5 +1,5 @@
 """SBOM komponentu (CycloneDX 1.5) z requirements.txt (pip) i package-lock.json (npm, np. aplikacje Forge)
-+ podatnosci z GitHub Advisory Database.
++ podatnosci z GitHub Advisory Database (przez OSV.dev, zapytania zbiorcze).
 
 - bramka (gate.py): vulnerabilities() dla commita, ktory bedzie odciety - wynik od razu, bez czekania na Dependabot
 - cut (release-cut.yml): plik SBOM jako asset GitHub Release (+ attestation) i snapshot do dependency graph
@@ -19,7 +19,7 @@ import uuid
 from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import GitHub, HttpError  # noqa: E402
+from common import GitHub, HttpError, http  # noqa: E402
 
 MANIFEST = "requirements.txt"
 NPM_LOCK = "package-lock.json"
@@ -102,26 +102,64 @@ def cyclonedx(comp: str, version: str, sha: str, pkgs: list) -> dict:
     }
 
 
-def advisories(gh: GitHub, name: str, version: str, eco: str = "pip", manifest: str = MANIFEST) -> list:
-    """Zrecenzowane advisory GitHub dla pip name@version (bez wycofanych). Advisory DB rozroznia wielkosc liter
-    i dzieli advisory miedzy pisownie (PyYAML / pyyaml) - pytamy o nazwe z pliku i znormalizowana, bez duplikatow."""
-    out, seen = [], set()
-    for spelled in dict.fromkeys((name, norm(name)) if eco == "pip" else (name,)):
-        q = urllib.parse.urlencode({"ecosystem": eco, "affects": f"{spelled}@{version}", "per_page": 100})
-        for a in gh.get(f"/advisories?{q}") or []:
-            aid = a.get("cve_id") or a.get("ghsa_id")
-            if a.get("withdrawn_at") or aid in seen:
+# Podatnosci: OSV.dev (zawiera GitHub Advisory DB) - zapytania zbiorcze, do OSV_BATCH pakietow na zapytanie, poza limitem
+# API GitHub App platformy (wczesniej 1 zapytanie /advisories na pakiet - aplikacja Forge ma ~700 pakietow npm).
+OSV = "https://api.osv.dev/v1"
+OSV_ECO = {"pip": "PyPI", "npm": "npm"}
+OSV_BATCH = 1000
+OSV_SEVERITY = {"moderate": "medium"}
+
+
+def _osv(method: str, path: str, body=None):
+    """Wywolanie OSV.dev; blad sieci/HTTP -> HttpError (bramka pokazuje go jako brak wyniku skanu)."""
+    try:
+        return http(method, f"{OSV}{path}", body=body)[1] or {}
+    except HttpError:
+        raise
+    except Exception as e:   # noqa: BLE001 - URLError, timeout
+        raise HttpError(0, f"OSV.dev niedostepne: {e}", f"{OSV}{path}") from None
+
+
+def _cve(v: dict) -> str:
+    return next((a for a in v.get("aliases") or [] if a.startswith("CVE-")), v.get("id", ""))
+
+
+def osv_vulnerabilities(pkgs: list) -> list:
+    """[(ekosystem, nazwa, wersja, plik)] -> alerty z zrecenzowanych advisory GitHub (GHSA) w OSV.dev, bez wycofanych.
+    Jedno advisory = jeden alert na pakiet; id = CVE (jak w Dependabot), inaczej GHSA."""
+    pkgs = [_pkg(p) for p in pkgs]
+    queries = [{"package": {"ecosystem": OSV_ECO[e], "name": norm(n) if e == "pip" else n}, "version": v} for e, n, v, _ in pkgs]
+    hits = {}
+    for start in range(0, len(queries), OSV_BATCH):
+        res = _osv("POST", "/querybatch", {"queries": queries[start:start + OSV_BATCH]}).get("results") or []
+        for i, r in enumerate(res):
+            ids = [x["id"] for x in r.get("vulns") or [] if x.get("id", "").startswith("GHSA-")]
+            if ids:
+                hits[start + i] = ids
+    details = {vid: _osv("GET", f"/vulns/{urllib.parse.quote(vid)}") for vid in sorted({i for ids in hits.values() for i in ids})}
+    out = []
+    for idx, ids in sorted(hits.items()):
+        e, n, v, m = pkgs[idx]
+        seen = set()
+        for vid in ids:
+            d = details[vid]
+            ds = d.get("database_specific") or {}
+            if d.get("withdrawn") or ds.get("github_reviewed") is False:
+                continue
+            aid = _cve(d)
+            if aid in seen:
                 continue
             seen.add(aid)
-            out.append({"tool": "SBOM / GitHub Advisory DB", "severity": (a.get("severity") or "").lower(),
-                        "id": aid, "title": f"{name} {version}", "where": manifest, "url": a.get("html_url", "")})
+            sev = str(ds.get("severity") or "").lower()
+            out.append({"tool": "SBOM / GitHub Advisory DB (OSV.dev)", "severity": OSV_SEVERITY.get(sev, sev), "id": aid,
+                        "title": f"{n} {v}", "where": m, "url": f"https://github.com/advisories/{vid}"})
     return out
 
 
 def vulnerabilities(gh: GitHub, repo: str, sha: str):
     """Podatnosci przypietych zaleznosci komponentu na danym commicie. Zwraca (alerty, nieprzypiete)."""
     pkgs, loose = read(gh, repo, sha)
-    return [a for e, n, v, m in pkgs for a in advisories(gh, n, v, e, m)], loose
+    return osv_vulnerabilities(pkgs), loose
 
 
 def snapshot(repo: str, sha: str, ref: str, version: str, pkgs: list) -> dict:
