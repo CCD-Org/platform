@@ -61,6 +61,11 @@ class ForgeTest(unittest.TestCase):
             forge.plan_variables(["MISSING"], avail)
         self.assertEqual(forge.unset_args("production", "OTHER"), ["variables", "unset", "--environment", "production", "OTHER"])
 
+    def test_sites_list(self):
+        self.assertEqual(forge.sites("https://a.atlassian.net/, b.atlassian.net ,a.atlassian.net,"), ["a.atlassian.net", "b.atlassian.net"])
+        self.assertEqual(forge.sites("x.atlassian.net"), ["x.atlassian.net"])
+        self.assertEqual(forge.sites(" , "), [])
+
     def test_npm_lock_sbom(self):
         pk = sbom.packages_npm(json.dumps(LOCK))
         self.assertEqual(pk, [("@forge/api", "5.2.0"), ("react", "17.0.2"), ("react", "18.3.1")])   # bez dev
