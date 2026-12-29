@@ -57,6 +57,11 @@ class ForgeTest(unittest.TestCase):
         snap = sbom.snapshot("app-release-checks", "s", "refs/heads/main", "0.1.0", [("npm", "react", "18.3.1", "package-lock.json")])
         self.assertIn("package-lock.json", snap["manifests"])
 
+class DeployArgsTest(unittest.TestCase):
+    def test_deploy_approves_major_version_rule(self):
+        args = forge.deploy_args("development")
+        self.assertEqual(args[:4], ["deploy", "--environment", "development", "--non-interactive"])
+        self.assertEqual(args[args.index("--approve") + 1:], ["MAJOR_VERSION_RULE"])
 
 if __name__ == "__main__":
     unittest.main()
