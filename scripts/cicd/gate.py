@@ -193,6 +193,15 @@ def sibling_version(ctx: Ctx, release_key: str, prov: str, fv: str):
     return None, None, None
 
 
+def security_error(comp: str, e: HttpError) -> str:
+    """Powod braku alertow: wylaczone w repo (403 "... alerts are disabled") albo brak uprawnien App."""
+    if e.status == 403 and "alerts are disabled" in (e.body or "").lower():
+        return (f"Dependabot alerts wylaczone w repo {comp} - wlacz: Settings > Advanced Security > Dependabot alerts "
+                f"(onboarding wlacza je dla nowych komponentow)")
+    return (f"nie mozna odczytac alertow bezpieczenstwa (HTTP {e.status}) - App platformy potrzebuje "
+            f"uprawnien Dependabot alerts i Code scanning alerts: read")
+
+
 def security_findings(ctx: Ctx, comp: str, plan: dict) -> dict:
     """Otwarte podatnosci komponentu: Dependabot / code scanning + SBOM commita vs GitHub Advisory DB.
     -> {"rows": [(poziom, opis)] od najgorszych - jedna pozycja na pakiet albo regule, "loose": [nieprzypiete], "error": str|None}"""
@@ -209,8 +218,7 @@ def security_findings(ctx: Ctx, comp: str, plan: dict) -> dict:
             seen = {a["id"] for a in alerts}
             alerts += [a for a in found if a["id"] not in seen and not seen.add(a["id"])]
     except HttpError as e:
-        out["error"] = (f"nie mozna odczytac alertow bezpieczenstwa (HTTP {e.status}) - App platformy potrzebuje "
-                        f"uprawnien Dependabot alerts i Code scanning alerts: read")
+        out["error"] = security_error(comp, e)
         return out
     order = list(dict.fromkeys(block + list(sbom.SEVERITIES)))
     groups = {}
