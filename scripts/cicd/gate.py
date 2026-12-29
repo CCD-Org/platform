@@ -59,8 +59,17 @@ def flag_off(flags: dict, key: str) -> bool:
     return False
 
 
+def shipped_in(issue, in_prod: str) -> str:
+    """Zadanie juz wdrozone na PROD innym wydaniem (np. poprawka z main przeniesiona backportem na release/X.Y):
+    status Done i wydana (released) Fix Version -> nazwa tej wersji, inaczej ""."""
+    f = (issue or {}).get("fields") or {}
+    if (f.get("status") or {}).get("name") != in_prod:
+        return ""
+    return next((v["name"] for v in f.get("fixVersions") or [] if v.get("released")), "")
+
+
 def classify(issue, fv: str, cfg: dict, flags: dict):
-    """-> (rodzaj, opis); rodzaj in ok | flag | not_ready | out_of_scope | missing | wrong_type."""
+    """-> (rodzaj, opis); rodzaj in ok | flag | shipped | not_ready | out_of_scope | missing | wrong_type."""
     jc = cfg["jira"]
     if issue is None:
         return "missing", "zadanie nie istnieje w Jira"
@@ -76,6 +85,9 @@ def classify(issue, fv: str, cfg: dict, flags: dict):
         if idx >= ready:
             return "ok", status
         return "not_ready", f"status {status} (wymagane >= {jc['ready_for_uat']})"
+    done_in = shipped_in(issue, jc["in_prod"])
+    if done_in:
+        return "shipped", f"juz wdrozone na PROD w {done_in} (backport) - commit na main to oryginal poprawki"
     if "behind-flag" in (f.get("labels") or []):
         if flag_off(flags, issue["key"]):
             return "flag", "za flaga (wylaczona na uat i prod)"
@@ -305,9 +317,14 @@ def evaluate(ctx: Ctx, release_key: str) -> dict:
                     rep["blockers"].append(_blocker(comp, it, k, "foreign_project",
                                                     f"zadanie z projektu {key_project(k)}, komponent nalezy do {project}"))
                     continue
+                kind, detail = classify(ctx.issue(k), fv, ctx.cfg, flags)
+                if kind == "shipped":   # nie blokuje i nie trafia do zadan tego wydania - juz dostarczone
+                    note = f"{comp}: {k} {detail}"
+                    if note not in rep["warnings"]:
+                        rep["warnings"].append(note)
+                    continue
                 if k not in plan["keys"]:
                     plan["keys"].append(k)
-                kind, detail = classify(ctx.issue(k), fv, ctx.cfg, flags)
                 if kind not in OK_KINDS:
                     rep["blockers"].append(_blocker(comp, it, k, kind, detail))
         security_check(ctx, comp, plan, rep)
