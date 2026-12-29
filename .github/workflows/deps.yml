@@ -1,6 +1,9 @@
 # Tabela zaleznosci na Release (pole "Zależności"): odswiezenie reczne albo z Jira Automation (web request).
 # Z kluczem Release (przycisk Refresh, zmiana statusu Release) synchronizuje tez Epik RM (scripts/cicd/rm_epic.py).
-# Automatycznie odswiezaja ja tez: orkiestrator (cut/deploy/rollback) i push do main komponentu (build-test).
+# Automatycznie odswiezaja ja tez: orkiestrator (cut/deploy/rollback) i push do main komponentu (build-test) - przez dispatch.
+# Debounce: kazde uruchomienie najpierw czeka (DEPS_DEBOUNCE_SECONDS, domyslnie 90 s), a nastepne z tej samej grupy je anuluje
+# (cancel-in-progress) - seria zdarzen (merge, deploy, zmiany statusow) = jedno odswiezenie, zanim zuzyje limit API.
+# Cache odpowiedzi GitHub (ETag) miedzy uruchomieniami: niezmienione pliki / galezie -> 304, poza limitem API.
 name: deps
 run-name: "deps ${{ inputs.release_key || 'otwarte Release' }}"
 on:
@@ -16,13 +19,21 @@ concurrency:
 jobs:
   deps:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
+      - name: Debounce (anulowane przez kolejne wywolanie w tej grupie)
+        run: sleep "${{ vars.DEPS_DEBOUNCE_SECONDS || 90 }}"
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.txt
+      - name: Cache odpowiedzi GitHub (ETag)
+        uses: actions/cache@v4
+        with:
+          path: .gh-http-cache.json
+          key: gh-http-${{ github.run_id }}
+          restore-keys: gh-http-
       - id: app
         uses: actions/create-github-app-token@v1
         with:
@@ -31,6 +42,7 @@ jobs:
           owner: ${{ github.repository_owner }}
       - env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
+          GH_HTTP_CACHE: .gh-http-cache.json
           JIRA_BASE_URL: ${{ vars.JIRA_BASE_URL }}
           JIRA_USER: ${{ vars.JIRA_USER }}
           JIRA_API_TOKEN: ${{ secrets.JIRA_API_TOKEN }}

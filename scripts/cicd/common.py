@@ -1,6 +1,7 @@
 """Wspolne narzedzia platformy CI/CD (symulacja): konfiguracja, HTTP, klienci GitHub i Jira."""
 from __future__ import annotations
 
+import atexit
 import base64
 import datetime as _dt
 import json
@@ -152,6 +153,81 @@ class HttpError(Exception):
         self.status, self.body, self.url = status, body, url
 
 
+# --- oszczedzanie limitu API GitHub (App platformy: 5000 zapytan/h na instalacje, wspolne dla wszystkich workflow)
+GH_API = "https://api.github.com"
+RATE: dict = {}                      # ostatni znany stan limitu core: remaining, limit, reset (epoch)
+RATE_WAIT_MAX = int(os.environ.get("GH_RATE_WAIT_MAX", "600"))   # dluzej -> blad z godzina odnowienia (job do ponowienia)
+RATE_WARN = 0.2                      # ostrzezenie w logu ponizej 20% limitu
+ETAGS: dict = {}                     # url -> {"etag", "status", "body", "link"}: zapytania warunkowe (304 nie zuzywa limitu)
+ETAG_FILE = os.environ.get("GH_HTTP_CACHE", "")   # plik cache miedzy uruchomieniami (actions/cache), pusty = tylko w procesie
+ETAG_MAX = 3000
+
+
+def _lower(headers) -> dict:
+    return {k.lower(): v for k, v in dict(headers or {}).items()}
+
+
+def _track_rate(url: str, headers) -> None:
+    hl = _lower(headers)
+    if url.startswith(GH_API) and "x-ratelimit-remaining" in hl and hl.get("x-ratelimit-resource", "core") == "core":
+        RATE.update(remaining=int(hl["x-ratelimit-remaining"]), limit=int(hl.get("x-ratelimit-limit") or 0),
+                    reset=int(hl.get("x-ratelimit-reset") or 0))
+
+
+def rate_wait(status: int, headers, body: str = "", now: float | None = None):
+    """Odpowiedz limitu GitHub -> ile sekund czekac (None = to nie limit). Pierwotny: x-ratelimit-remaining 0 -> do resetu;
+    wtorny: retry-after albo 60 s."""
+    if status not in (403, 429):
+        return None
+    hl, now = _lower(headers), time.time() if now is None else now
+    if "retry-after" in hl:
+        return float(hl["retry-after"])
+    if hl.get("x-ratelimit-remaining") == "0":
+        return max(0.0, int(hl.get("x-ratelimit-reset") or 0) - now) + 5
+    if "secondary rate limit" in (body or "").lower():
+        return 60.0
+    return None
+
+
+def _hhmm(epoch: float) -> str:
+    return time.strftime("%H:%M UTC", time.gmtime(epoch))
+
+
+def rate_summary() -> str:
+    """Stan limitu po zadaniu (log) - ostrzezenie ponizej RATE_WARN."""
+    if not RATE.get("limit"):
+        return ""
+    msg = f"limit API GitHub: zostalo {RATE['remaining']}/{RATE['limit']}, odnowienie {_hhmm(RATE['reset'])}"
+    return f"::warning::{msg}" if RATE["remaining"] < RATE_WARN * RATE["limit"] else msg
+
+
+def _load_etags() -> None:
+    if ETAG_FILE and os.path.isfile(ETAG_FILE):
+        try:
+            with open(ETAG_FILE, encoding="utf-8") as f:
+                ETAGS.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+
+
+def _save_etags() -> None:
+    if ETAG_FILE and ETAGS:
+        keep = dict(list(ETAGS.items())[-ETAG_MAX:])
+        with open(ETAG_FILE, "w", encoding="utf-8") as f:
+            json.dump(keep, f)
+
+
+def _at_exit() -> None:
+    _save_etags()
+    s = rate_summary()
+    if s:
+        print(s, flush=True)
+
+
+_load_etags()
+atexit.register(_at_exit)
+
+
 def http(method: str, url: str, headers=None, body=None, raw: bool = False, retries: int = 3):
     data, h = None, dict(headers or {})
     if body is not None and not isinstance(body, (bytes, bytearray)):
@@ -159,26 +235,52 @@ def http(method: str, url: str, headers=None, body=None, raw: bool = False, retr
         h.setdefault("Content-Type", "application/json")
     elif body is not None:
         data = bytes(body)
-    for attempt in range(retries):
+    cacheable = method == "GET" and not raw and url.startswith(GH_API)
+    cached = ETAGS.get(url) if cacheable else None
+    if cached:
+        h["If-None-Match"] = cached["etag"]
+    attempt = waits = 0
+    while True:
         req = urllib.request.Request(url, data=data, headers=h, method=method)
         try:
             with urllib.request.urlopen(req, timeout=60) as r:
                 payload = r.read()
+                _track_rate(url, r.headers)
                 if raw:
                     return r.status, payload, dict(r.headers)
+                if cacheable and r.headers.get("ETag"):
+                    ETAGS.pop(url, None)
+                    ETAGS[url] = {"etag": r.headers["ETag"], "status": r.status, "body": payload.decode("utf-8", "replace"),
+                                  "link": r.headers.get("Link") or ""}
                 return r.status, (json.loads(payload) if payload else None), dict(r.headers)
         except urllib.error.HTTPError as e:
+            if e.code == 304 and cached:   # bez zmian od ostatniego odczytu - nie liczy sie do limitu
+                _track_rate(url, e.headers)
+                text = cached["body"]
+                return cached["status"], (json.loads(text) if text else None), {"Link": cached.get("link", "")}
             payload = e.read().decode("utf-8", "replace")
+            _track_rate(url, e.headers)
+            wait = rate_wait(e.code, e.headers, payload) if url.startswith(GH_API) else None
+            if wait is not None:
+                until = _hhmm(time.time() + wait)
+                if wait <= RATE_WAIT_MAX and waits < 3:
+                    log(f"::warning::limit API GitHub wyczerpany - czekam {int(wait)} s (do {until})")
+                    time.sleep(wait)
+                    waits += 1
+                    continue
+                raise HttpError(e.code, f"limit API GitHub wyczerpany - odnowi sie o {until}; uruchom zadanie ponownie "
+                                        f"po tym czasie ({payload[:200]})", url) from None
             if e.code >= 500 and attempt < retries - 1:
-                time.sleep(3 * (attempt + 1))
+                attempt += 1
+                time.sleep(3 * attempt)
                 continue
             raise HttpError(e.code, payload, url) from None
         except urllib.error.URLError:
             if attempt < retries - 1:
-                time.sleep(3 * (attempt + 1))
+                attempt += 1
+                time.sleep(3 * attempt)
                 continue
             raise
-    raise RuntimeError("unreachable")
 
 
 def _next_link(link):
