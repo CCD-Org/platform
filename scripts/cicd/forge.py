@@ -1,7 +1,9 @@
 """Deploy aplikacji Atlassian Forge z artefaktu komponentu (komponent = repo z manifest.yml).
 
 Srodowiska platformy -> srodowiska Forge (config forge.environments): test -> development, uat -> staging, prod -> production.
-Kazde srodowisko instalowane na tej samej stronie Jira (FORGE_SITE) - w Jira widoczne z etykieta srodowiska.
+Kazde srodowisko instalowane na stronie Jira z FORGE_SITE - w Jira widoczne z etykieta srodowiska. FORGE_SITE moze byc
+lista po przecinku (np. zmienna srodowiska GitHub `prod`: "a.atlassian.net, b.atlassian.net"): jeden `forge deploy`
+(kod srodowiska Forge jest wspolny dla wszystkich instalacji) i install --upgrade / pierwszy install na kazdej stronie.
 
 Wymagane w workflow: FORGE_EMAIL, FORGE_API_TOKEN (konto wlasciciela aplikacji), FORGE_SITE (np. x.atlassian.net).
 Zmienne aplikacji: workflow udostepnia zmienne FORGE_VAR_<NAZWA> (sekrety organizacji), ale aplikacja dostaje TYLKO te,
@@ -65,6 +67,16 @@ def plan_variables(declared: list, available: dict) -> tuple:
     return {n: available[n] for n in declared}, sorted(n for n in available if n not in declared)
 
 
+def sites(value: str) -> list:
+    """FORGE_SITE -> lista hostow bez https:// i koncowego /, bez duplikatow."""
+    out = []
+    for s in (value or "").split(","):
+        s = s.strip().replace("https://", "").replace("http://", "").rstrip("/")
+        if s and s not in out:
+            out.append(s)
+    return out
+
+
 def install_args(site: str, fenv: str, product: str, upgrade: bool) -> list:
     return ["install", *(["--upgrade"] if upgrade else []), "--site", site, "--product", product,
             "--environment", fenv, "--non-interactive", "--confirm-scopes"]
@@ -111,7 +123,9 @@ def deploy(artifact: Path, env: str) -> None:
         fail(f"deploy Forge: brak {', '.join(missing)} (zmienne / sekrety organizacji)")
     cfg = config()
     fenv, product = forge_env(env, cfg), (cfg.get("forge") or {}).get("product", "jira")
-    site = os.environ["FORGE_SITE"].replace("https://", "").rstrip("/")
+    targets = sites(os.environ["FORGE_SITE"])
+    if not targets:
+        fail("deploy Forge: FORGE_SITE bez strony")
     work = Path(tempfile.mkdtemp())
     with tarfile.open(artifact, "r:gz") as tar:
         tar.extractall(work, filter="data")
@@ -129,8 +143,14 @@ def deploy(artifact: Path, env: str) -> None:
             log(f"{name}: brak w srodowisku {fenv} - nic do usuniecia")
     if _run([*forge, *deploy_args(fenv)], work).returncode != 0:
         fail(f"forge deploy -e {fenv} nieudany")
-    if _run([*forge, *install_args(site, fenv, product, upgrade=True)], work).returncode != 0:
+    failed = []
+    for site in targets:   # kazda strona osobno; blad jednej nie zatrzymuje pozostalych, deploy konczy sie bledem
+        if _run([*forge, *install_args(site, fenv, product, upgrade=True)], work).returncode == 0:
+            continue
         log(f"brak instalacji {fenv} na {site} - pierwsza instalacja")
         if _run([*forge, *install_args(site, fenv, product, upgrade=False)], work).returncode != 0:
-            fail(f"forge install -e {fenv} na {site} nieudany")
-    log(f"Forge: wdrozono na {fenv} ({site})")
+            failed.append(site)
+    if failed:
+        fail(f"forge install -e {fenv} nieudany na: {', '.join(failed)} (kod wdrozony; pozostale strony: "
+             f"{', '.join(s for s in targets if s not in failed) or '-'})")
+    log(f"Forge: wdrozono na {fenv} ({', '.join(targets)})")
