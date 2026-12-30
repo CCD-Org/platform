@@ -90,6 +90,19 @@ class ForgeTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             forge.exclusive_environments(d, config())
 
+    def test_licensed_app_production_is_installed_by_marketplace(self):
+        d = Path(tempfile.mkdtemp())
+        self.assertFalse(forge.licensed(d))
+        (d / "manifest.yml").write_text("app:\n  id: x\n  licensing:\n    enabled: true\n", encoding="utf-8")
+        self.assertTrue(forge.licensed(d))
+        self.assertTrue(forge.marketplace_installs("production", True))
+        self.assertFalse(forge.marketplace_installs("staging", True))
+        self.assertFalse(forge.marketplace_installs("development", True))
+        self.assertFalse(forge.marketplace_installs("production", False))
+        for text in ("app:\n  id: x\n", "app:\n  licensing:\n    enabled: false\n", "app:\n  licensing: yes\n", "- a\n"):
+            (d / "manifest.yml").write_text(text, encoding="utf-8")
+            self.assertFalse(forge.licensed(d), text)
+
     def test_install_refusal_with_exit_code_zero_is_a_failure(self):
         import subprocess
         ok = subprocess.CompletedProcess([], 0, "Upgrade complete!", "")

@@ -16,6 +16,11 @@ Srodowiska wykluczajace sie (FRG-32): aplikacja z app.connect.key moze byc zains
 srodowisku. `forgeExclusiveEnvironments: [uat, prod]` w component.yaml: przed instalacja srodowiska na stronie platforma
 odinstalowuje z tej strony pozostale srodowiska z listy (deploy UAT usuwa PROD z tej strony i odwrotnie).
 CLI konczy odmowe instalacji ("is already installed") kodem 0 - platforma traktuje ja jako blad.
+
+Aplikacje platne (FRG-36): przy `app.licensing.enabled: true` w manifest.yml Atlassian nie pozwala instalowac srodowiska
+production z CLI (INSTALL_REJECTED "Installing a licensed app is not permitted") - instalacje i aktualizacje u klientow
+robi Marketplace. Deploy PROD takiej aplikacji = tylko `forge deploy -e production`, instalacja na FORGE_SITE pominieta.
+TEST/UAT (development/staging) instalowane jak dotad.
 """
 from __future__ import annotations
 
@@ -91,6 +96,19 @@ def exclusive_environments(app_dir: Path, cfg: dict | None = None) -> list:
     if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
         fail("component.yaml: forgeExclusiveEnvironments musi byc lista srodowisk platformy (np. [uat, prod])")
     return [forge_env(n, cfg) for n in names]
+
+
+def licensed(app_dir: Path) -> bool:
+    """app.licensing.enabled w manifest.yml (aplikacja platna)."""
+    f = app_dir / "manifest.yml"
+    data = (yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None) or {}
+    lic = ((data.get("app") or {}).get("licensing") or {}) if isinstance(data, dict) else {}
+    return isinstance(lic, dict) and lic.get("enabled") is True
+
+
+def marketplace_installs(fenv: str, is_licensed: bool) -> bool:
+    """Produkcje aplikacji platnej instaluje tylko Marketplace - platforma jej nie instaluje."""
+    return is_licensed and fenv == "production"
 
 
 def parse_installations(text: str) -> list:
@@ -196,6 +214,12 @@ def deploy(artifact: Path, env: str) -> None:
             log(f"{name}: brak w srodowisku {fenv} - nic do usuniecia")
     if _run([*forge, *deploy_args(fenv)], work).returncode != 0:
         fail(f"forge deploy -e {fenv} nieudany")
+    if marketplace_installs(fenv, licensed(work)):
+        msg = (f"Forge: wdrozono na {fenv} - aplikacja platna (app.licensing.enabled): instalacje i aktualizacje przez "
+               f"Marketplace, instalacja na {', '.join(targets)} pominieta")
+        print(f"::notice::{msg}")
+        log(msg)
+        return
     exclusive = exclusive_environments(work, cfg)
     installed = []
     if fenv in exclusive:
