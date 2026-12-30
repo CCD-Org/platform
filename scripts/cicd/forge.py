@@ -11,9 +11,15 @@ ktore deklaruje w component.yaml (`forgeVariables: [NAZWA, ...]`) -> `forge vari
 (wartosc na stdin - CLI odrzuca sekret w argumentach; nie trafia tez do logu ani listy procesow). Zmienne platformy, ktorych
 aplikacja nie deklaruje, sa z jej srodowiska Forge usuwane (`forge variables unset`) - aplikacja nie przechowuje
 niepotrzebnych sekretow (np. klucza QMetry na stronie klienta). Brak deklarowanej zmiennej w workflow = blad deploy.
+
+Srodowiska wykluczajace sie (FRG-32): aplikacja z app.connect.key moze byc zainstalowana na stronie tylko raz, w jednym
+srodowisku. `forgeExclusiveEnvironments: [uat, prod]` w component.yaml: przed instalacja srodowiska na stronie platforma
+odinstalowuje z tej strony pozostale srodowiska z listy (deploy UAT usuwa PROD z tej strony i odwrotnie).
+CLI konczy odmowe instalacji ("is already installed") kodem 0 - platforma traktuje ja jako blad.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -75,6 +81,53 @@ def sites(value: str) -> list:
         if s and s not in out:
             out.append(s)
     return out
+
+
+def exclusive_environments(app_dir: Path, cfg: dict | None = None) -> list:
+    """forgeExclusiveEnvironments z component.yaml (srodowiska platformy) -> nazwy srodowisk Forge. Brak = []."""
+    f = app_dir / "component.yaml"
+    data = (yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None) or {}
+    names = data.get("forgeExclusiveEnvironments") or []
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+        fail("component.yaml: forgeExclusiveEnvironments musi byc lista srodowisk platformy (np. [uat, prod])")
+    return [forge_env(n, cfg) for n in names]
+
+
+def parse_installations(text: str) -> list:
+    """Wyjscie `forge install list --json` (moze miec przed JSON-em komunikaty CLI) -> lista instalacji."""
+    start = (text or "").find("[")
+    if start < 0:
+        return []
+    try:
+        data = json.loads(text[start:text.rfind("]") + 1])
+    except ValueError:
+        return []
+    return [x for x in data if isinstance(x, dict)] if isinstance(data, list) else []
+
+
+def to_uninstall(installations: list, site: str, product: str, fenv: str, exclusive: list) -> list:
+    """Srodowiska do odinstalowania z `site` przed instalacja `fenv`: inne srodowiska z grupy wykluczajacej sie."""
+    if fenv not in exclusive:
+        return []
+    out = []
+    for x in installations:
+        env = x.get("environment") or ""
+        if (sites(x.get("site") or "") == [site] and (x.get("product") or "").lower() == product.lower()
+                and env in exclusive and env != fenv and env not in out):
+            out.append(env)
+    return out
+
+
+REFUSED = "is already installed"
+
+
+def install_ok(r: subprocess.CompletedProcess) -> bool:
+    """Kod 0 i brak odmowy (CLI konczy "Your app is already installed ..." kodem 0)."""
+    return r.returncode == 0 and REFUSED not in (r.stdout + r.stderr).lower()
+
+
+def uninstall_args(site: str, fenv: str, product: str) -> list:
+    return ["uninstall", "--site", site, "--product", product, "--environment", fenv, "--non-interactive"]
 
 
 def install_args(site: str, fenv: str, product: str, upgrade: bool) -> list:
@@ -143,12 +196,25 @@ def deploy(artifact: Path, env: str) -> None:
             log(f"{name}: brak w srodowisku {fenv} - nic do usuniecia")
     if _run([*forge, *deploy_args(fenv)], work).returncode != 0:
         fail(f"forge deploy -e {fenv} nieudany")
+    exclusive = exclusive_environments(work, cfg)
+    installed = []
+    if fenv in exclusive:
+        r = _run([*forge, "install", "list", "--json", "--non-interactive"], work)
+        if r.returncode != 0:
+            fail("forge install list nieudane - nie wiadomo, ktore srodowiska odinstalowac")
+        installed = parse_installations(r.stdout)
     failed = []
     for site in targets:   # kazda strona osobno; blad jednej nie zatrzymuje pozostalych, deploy konczy sie bledem
-        if _run([*forge, *install_args(site, fenv, product, upgrade=True)], work).returncode == 0:
+        other = to_uninstall(installed, site, product, fenv, exclusive)
+        if any(_run([*forge, *uninstall_args(site, env, product)], work).returncode != 0 for env in other):
+            failed.append(site)
+            continue
+        if other:
+            log(f"{site}: odinstalowano {', '.join(other)} (forgeExclusiveEnvironments) - instalacja {fenv}")
+        if install_ok(_run([*forge, *install_args(site, fenv, product, upgrade=True)], work)):
             continue
         log(f"brak instalacji {fenv} na {site} - pierwsza instalacja")
-        if _run([*forge, *install_args(site, fenv, product, upgrade=False)], work).returncode != 0:
+        if not install_ok(_run([*forge, *install_args(site, fenv, product, upgrade=False)], work)):
             failed.append(site)
     if failed:
         fail(f"forge install -e {fenv} nieudany na: {', '.join(failed)} (kod wdrozony; pozostale strony: "
