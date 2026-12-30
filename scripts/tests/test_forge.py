@@ -66,6 +66,38 @@ class ForgeTest(unittest.TestCase):
         self.assertEqual(forge.sites("x.atlassian.net"), ["x.atlassian.net"])
         self.assertEqual(forge.sites(" , "), [])
 
+    def test_exclusive_environments_uninstall_other_env_on_same_site(self):
+        d = Path(tempfile.mkdtemp())
+        self.assertEqual(forge.exclusive_environments(d, config()), [])
+        (d / "component.yaml").write_text("forgeExclusiveEnvironments: [uat, prod]\n", encoding="utf-8")
+        ex = forge.exclusive_environments(d, config())
+        self.assertEqual(ex, ["staging", "production"])
+        out = 'Fetching installations...\n' + json.dumps([
+            {"environment": "production", "site": "hobly.atlassian.net", "product": "Jira"},
+            {"environment": "development", "site": "hobly.atlassian.net", "product": "Jira"},
+            {"environment": "production", "site": "other.atlassian.net", "product": "Jira"},
+            {"environment": "staging", "site": "hobly.atlassian.net", "product": "Confluence"}])
+        inst = forge.parse_installations(out)
+        self.assertEqual(len(inst), 4)
+        self.assertEqual(forge.to_uninstall(inst, "hobly.atlassian.net", "jira", "staging", ex), ["production"])
+        self.assertEqual(forge.to_uninstall(inst, "hobly.atlassian.net", "jira", "production", ex), [])
+        self.assertEqual(forge.to_uninstall(inst, "hobly.atlassian.net", "jira", "development", ex), [])   # poza grupa
+        self.assertEqual(forge.to_uninstall(inst, "hobly.atlassian.net", "jira", "staging", []), [])
+        self.assertEqual(forge.parse_installations("no json"), [])
+        self.assertEqual(forge.uninstall_args("h.atlassian.net", "production", "jira"),
+                         ["uninstall", "--site", "h.atlassian.net", "--product", "jira", "--environment", "production", "--non-interactive"])
+        (d / "component.yaml").write_text("forgeExclusiveEnvironments: uat\n", encoding="utf-8")
+        with self.assertRaises(SystemExit):
+            forge.exclusive_environments(d, config())
+
+    def test_install_refusal_with_exit_code_zero_is_a_failure(self):
+        import subprocess
+        ok = subprocess.CompletedProcess([], 0, "Upgrade complete!", "")
+        refused = subprocess.CompletedProcess([], 0, "Your app is already installed in Jira on x.atlassian.net.", "")
+        self.assertTrue(forge.install_ok(ok))
+        self.assertFalse(forge.install_ok(refused))
+        self.assertFalse(forge.install_ok(subprocess.CompletedProcess([], 1, "", "err")))
+
     def test_npm_lock_sbom(self):
         pk = sbom.packages_npm(json.dumps(LOCK))
         self.assertEqual(pk, [("@forge/api", "5.2.0"), ("react", "17.0.2"), ("react", "18.3.1")])   # bez dev
