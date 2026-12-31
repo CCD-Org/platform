@@ -134,12 +134,14 @@ def drop_reverted(items: list) -> list:
 
 def scan(ctx: Ctx, commits: list) -> list:
     """Commity do oceny bramki. Pomija commity bota platformy: z prefiksem [platform] albo autorstwa
-    github.platform_bot_login (np. 'Initial commit' z szablonu przy onboardingu - inaczej blokowalby pierwsze wydanie)."""
+    github.platform_bot_login BEZ klucza zgloszenia (np. 'Initial commit' z szablonu przy onboardingu - inaczej blokowalby
+    pierwsze wydanie). FRG-42: commit bota z kluczem (backport PR otwarty przez workflow backport) jest zmiana zgloszenia."""
     gc = ctx.cfg["github"]
     prefix, bot, out = gc["bot_commit_prefix"], gc.get("platform_bot_login", ""), []
     for c in commits:
         msg = first_line(c["commit"]["message"])
-        if msg.startswith(prefix) or (bot and (c.get("author") or {}).get("login") == bot):
+        by_bot = bool(bot) and (c.get("author") or {}).get("login") == bot
+        if msg.startswith(prefix) or (by_bot and not keys_in(msg)):
             continue
         out.append({"sha": c["sha"], "msg": msg, "keys": keys_in(msg)})
     return drop_reverted(out)

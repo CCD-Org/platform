@@ -29,6 +29,18 @@ class GateTest(unittest.TestCase):
         ]
         self.assertEqual([i["sha"] for i in gate.scan(ctx, commits)], ["a3", "a4"])
 
+    def test_scan_keeps_bot_backport_with_issue_key(self):
+        bot = self.cfg["github"]["platform_bot_login"]
+        ctx = gate.Ctx(None, None, self.cfg)
+        commits = [
+            {"sha": "b1", "commit": {"message": "FRG-41: licencja [backport release/0.2] (#11)"}, "author": {"login": bot}},
+            {"sha": "b2", "commit": {"message": "Initial commit"}, "author": {"login": bot}},
+            {"sha": "b3", "commit": {"message": "[platform] bump VERSION do 0.3 FRG-1"}, "author": {"login": bot}},
+        ]
+        items = gate.scan(ctx, commits)
+        self.assertEqual([i["sha"] for i in items], ["b1"])
+        self.assertEqual(items[0]["keys"], ["FRG-41"])
+
     def test_scan_drops_reverted_pairs(self):
         ctx = type("C", (), {"cfg": self.cfg})()
 
