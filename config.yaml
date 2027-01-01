@@ -47,6 +47,8 @@ forge:                                     # komponenty z manifest.yml = aplikac
   environments: {test: development, uat: staging, prod: production}
   product: jira   # domyslny produkt; app.compatibility w manifescie (np. Jira + Confluence) ma pierwszenstwo
   cli_version: "16"                        # @forge/cli (npx), gdy forge nie jest zainstalowany na runnerze
+  check_sites: [hobly.atlassian.net, hobly-uat.atlassian.net]   # strony z nadpisan FORGE_SITE w repo (env prod/uat) - credentials.py sprawdza tam admina
+  developer_spaces: [Martel Cloud Crations]  # przestrzenie, do ktorych konto CI musi miec dostep (credentials.py; brak = ostrzezenie)
 security:
   block_cut: false                         # false: podatnosci tylko ostrzegaja (raport bramki + tabela zaleznosci); true: blokuja cut
   block_severities: [critical, high]       # poziomy wyrozniane w tabeli zaleznosci (i blokujace przy block_cut: true)
