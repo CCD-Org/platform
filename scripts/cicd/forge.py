@@ -106,6 +106,19 @@ def licensed(app_dir: Path) -> bool:
     return isinstance(lic, dict) and lic.get("enabled") is True
 
 
+def products(app_dir: Path, default: str = "jira") -> list:
+    """Produkty do instalacji: app.compatibility z manifestu (aplikacja dla wielu produktow, np. Jira + makro Confluence) -
+    najpierw wymagany, potem opcjonalne (Forge instaluje opcjonalny produkt dopiero przy wymaganym); bez niej `default`."""
+    f = app_dir / "manifest.yml"
+    data = (yaml.safe_load(f.read_text(encoding="utf-8")) if f.is_file() else None) or {}
+    comp = ((data.get("app") or {}).get("compatibility") or {}) if isinstance(data, dict) else {}
+    if not isinstance(comp, dict) or not comp:
+        return [default]
+    known = [p for p in comp if p in ("jira", "confluence") and isinstance(comp[p], dict)]
+    required = [p for p in known if comp[p].get("required") is True]
+    return (required + [p for p in known if p not in required]) if required else [default]
+
+
 def marketplace_installs(fenv: str, is_licensed: bool) -> bool:
     """Produkcje aplikacji platnej instaluje tylko Marketplace - platforma jej nie instaluje."""
     return is_licensed and fenv == "production"
@@ -193,7 +206,7 @@ def deploy(artifact: Path, env: str) -> None:
     if missing:
         fail(f"deploy Forge: brak {', '.join(missing)} (zmienne / sekrety organizacji)")
     cfg = config()
-    fenv, product = forge_env(env, cfg), (cfg.get("forge") or {}).get("product", "jira")
+    fenv, default_product = forge_env(env, cfg), (cfg.get("forge") or {}).get("product", "jira")
     targets = sites(os.environ["FORGE_SITE"])
     if not targets:
         fail("deploy Forge: FORGE_SITE bez strony")
@@ -220,6 +233,7 @@ def deploy(artifact: Path, env: str) -> None:
         print(f"::notice::{msg}")
         log(msg)
         return
+    prods = products(work, default_product)
     exclusive = exclusive_environments(work, cfg)
     installed = []
     if fenv in exclusive:
@@ -228,19 +242,23 @@ def deploy(artifact: Path, env: str) -> None:
             fail("forge install list nieudane - nie wiadomo, ktore srodowiska odinstalowac")
         installed = parse_installations(r.stdout)
     failed = []
-    for site in targets:   # kazda strona osobno; blad jednej nie zatrzymuje pozostalych, deploy konczy sie bledem
+    def install(site: str, product: str) -> bool:
         other = to_uninstall(installed, site, product, fenv, exclusive)
         if any(_run([*forge, *uninstall_args(site, env, product)], work).returncode != 0 for env in other):
-            failed.append(site)
-            continue
+            return False
         if other:
-            log(f"{site}: odinstalowano {', '.join(other)} (forgeExclusiveEnvironments) - instalacja {fenv}")
+            log(f"{site}/{product}: odinstalowano {', '.join(other)} (forgeExclusiveEnvironments) - instalacja {fenv}")
         if install_ok(_run([*forge, *install_args(site, fenv, product, upgrade=True)], work)):
-            continue
-        log(f"brak instalacji {fenv} na {site} - pierwsza instalacja")
-        if not install_ok(_run([*forge, *install_args(site, fenv, product, upgrade=False)], work)):
-            failed.append(site)
+            return True
+        log(f"brak instalacji {fenv} na {site} ({product}) - pierwsza instalacja")
+        return install_ok(_run([*forge, *install_args(site, fenv, product, upgrade=False)], work))
+
+    for site in targets:   # kazda strona osobno; blad jednej nie zatrzymuje pozostalych, deploy konczy sie bledem
+        for product in prods:   # wymagany produkt pierwszy; jego blad pomija opcjonalne na tej stronie
+            if not install(site, product):
+                failed.append(f"{site} ({product})")
+                break
     if failed:
         fail(f"forge install -e {fenv} nieudany na: {', '.join(failed)} (kod wdrozony; pozostale strony: "
-             f"{', '.join(s for s in targets if s not in failed) or '-'})")
-    log(f"Forge: wdrozono na {fenv} ({', '.join(targets)})")
+             f"{', '.join(s for s in targets if not any(f.startswith(s) for f in failed)) or '-'})")
+    log(f"Forge: wdrozono na {fenv} ({', '.join(targets)}; {', '.join(prods)})")
