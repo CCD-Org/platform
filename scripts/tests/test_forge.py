@@ -103,6 +103,18 @@ class ForgeTest(unittest.TestCase):
             (d / "manifest.yml").write_text(text, encoding="utf-8")
             self.assertFalse(forge.licensed(d), text)
 
+    def test_products_from_manifest_compatibility(self):
+        d = Path(tempfile.mkdtemp())
+        self.assertEqual(forge.products(d), ["jira"])
+        (d / "manifest.yml").write_text("app:\n  id: x\n", encoding="utf-8")
+        self.assertEqual(forge.products(d, "confluence"), ["confluence"])
+        (d / "manifest.yml").write_text("app:\n  compatibility:\n    confluence:\n      required: false\n    jira:\n      required: true\n", encoding="utf-8")
+        self.assertEqual(forge.products(d), ["jira", "confluence"])   # wymagany pierwszy
+        (d / "manifest.yml").write_text("app:\n  compatibility:\n    jira:\n      required: true\n    bitbucket:\n      required: false\n", encoding="utf-8")
+        self.assertEqual(forge.products(d), ["jira"])
+        (d / "manifest.yml").write_text("app:\n  compatibility:\n    confluence:\n      required: false\n", encoding="utf-8")
+        self.assertEqual(forge.products(d), ["jira"])   # bez wymaganego - domyslny
+
     def test_install_refusal_with_exit_code_zero_is_a_failure(self):
         import subprocess
         ok = subprocess.CompletedProcess([], 0, "Upgrade complete!", "")

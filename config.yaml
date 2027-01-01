@@ -45,7 +45,7 @@ jira:
       done: Done                           # po deployu PROD (FV released); Rollback -> PROD wstecz, Release -> Ready for PROD
 forge:                                     # komponenty z manifest.yml = aplikacje Atlassian Forge (deploy: forge.py)
   environments: {test: development, uat: staging, prod: production}
-  product: jira
+  product: jira   # domyslny produkt; app.compatibility w manifescie (np. Jira + Confluence) ma pierwszenstwo
   cli_version: "16"                        # @forge/cli (npx), gdy forge nie jest zainstalowany na runnerze
 security:
   block_cut: false                         # false: podatnosci tylko ostrzegaja (raport bramki + tabela zaleznosci); true: blokuja cut
