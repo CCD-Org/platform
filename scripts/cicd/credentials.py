@@ -48,13 +48,15 @@ def missing_permissions(data: dict, wanted: list) -> list:
     return [p for p in wanted if not (perms.get(p) or {}).get("havePermission")]
 
 
-def space_status(names: list, expected: list) -> tuple:
-    """(status, opis): brakujace oczekiwane przestrzenie = ostrzezenie (transfer/zaproszenie moze byc w toku)."""
-    have = {n.strip().lower() for n in names}
-    miss = [e for e in expected if e.strip().lower() not in have]
+def space_status(spaces: list, expected: list) -> tuple:
+    """(status, opis): oczekiwane przestrzenie po id albo nazwie (id nie zmienia sie przy zmianie nazwy);
+    brakujace = ostrzezenie (transfer/zaproszenie moze byc w toku)."""
+    have = {str(v).strip().lower() for s in spaces for v in (s.get("id"), s.get("name")) if v}
+    miss = [str(e) for e in expected if str(e).strip().lower() not in have]
+    shown = ", ".join(s.get("name") or s.get("id") or "?" for s in spaces) or "-"
     if miss:
-        return WARN, "brak dostepu do: " + ", ".join(miss) + f" (widoczne: {', '.join(names) or '-'})"
-    return OK, "widoczne: " + (", ".join(names) or "-")
+        return WARN, "brak dostepu do: " + ", ".join(miss) + f" (widoczne: {shown})"
+    return OK, "widoczne: " + shown
 
 
 def parse_spaces(text: str) -> list:
@@ -62,7 +64,7 @@ def parse_spaces(text: str) -> list:
     if i < 0:
         return []
     try:
-        return [s.get("name", "") for s in json.loads(text[i:]) if isinstance(s, dict)]
+        return [{"id": s.get("id", ""), "name": s.get("name", "")} for s in json.loads(text[i:]) if isinstance(s, dict)]
     except ValueError:
         return []
 

@@ -1,7 +1,7 @@
 # Forge: przejscie z konta micpic na Martel Cloud Creations (FRG-63)
 
 Cel: CI nie wdraza juz z osobistego konta micpic, tylko z dedykowanego konta Martel Cloud Creations, a aplikacje Forge
-sa w przestrzeni deweloperskiej Martel (vendor 778150578, przestrzen *Martel Cloud Crations*
+sa w przestrzeni deweloperskiej Martel (vendor 778150578, przestrzen *Martel Cloud Creations*
 57d846f1-b4e4-4c29-aa8d-15bf7fcfa580).
 
 ## Co dzis dziala na koncie micpic
@@ -25,7 +25,7 @@ Nadpisania w repo (zostaja bez zmian): app-work-attributes `prod` FORGE_SITE=hob
 |---|---|
 | `jira` | logowanie JIRA_USER; BROWSE_PROJECTS, EDIT_ISSUES, TRANSITION_ISSUES, ADD_COMMENTS w projektach z katalogu + domyslnym + RM |
 | `forge-sites` | konto FORGE_EMAIL jest adminem stron z FORGE_SITE + `forge.check_sites` (hobly, hobly-uat) |
-| `forge-spaces` | `forge developer-spaces list` widzi przestrzenie z `forge.developer_spaces` (brak = ostrzezenie) |
+| `forge-spaces` | `forge developer-spaces list` widzi przestrzenie z `forge.developer_spaces` - po id (nazwa moze sie zmienic) albo nazwie; brak = ostrzezenie |
 | `qmetry` | QMETRY_API_KEY czyta foldery cykli w projektach z `qmetry.projects` |
 
 Uruchamiaj recznie (Actions -> credentials -> Run workflow) **przed** i **po** kazdej zmianie zmiennych/sekretow; co
@@ -55,7 +55,7 @@ kazdym deployu (`FORGE_VAR_*`).
 | app-work-attributes | tak | prywatna, PROD na hobly; po burnupie sprawdzic, ze instalacje przetrwaly transfer |
 | app-sprint-summary | **nie - do przestrzeni vendora hobly** | przejmuje listing Connect hobly (`pl.hobly.at.onepager`); Marketplace listuje tylko z przestrzeni vendora, ktory ma listing. Transfer robi Admin obu przestrzeni (CCD-Org i hobly) |
 
-Po przeniesieniu sprint-summary dopisz przestrzen vendora hobly do `forge.developer_spaces` w `config.yaml`.
+Po przeniesieniu sprint-summary dopisz id przestrzeni vendora hobly do `forge.developer_spaces` w `config.yaml`.
 Po kazdym transferze: nowe konto CI dostaje w aplikacji role **Deployer** (lub Admin) - takze w sprint-summary w przestrzeni hobly.
 Po wszystkich transferach przestrzen CCD-Org jest pusta (mozna ja zostawic do testow).
 

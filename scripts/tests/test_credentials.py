@@ -24,10 +24,11 @@ class CredentialsTest(unittest.TestCase):
                          ["EDIT_ISSUES", "ADD_COMMENTS"])
 
     def test_spaces(self):
-        names = c.parse_spaces('info\n[{"id": "1", "name": "CCD-Org"}, {"id": "2", "name": "Martel Cloud Crations"}]')
-        self.assertEqual(names, ["CCD-Org", "Martel Cloud Crations"])
-        self.assertEqual(c.space_status(names, ["martel cloud crations"])[0], c.OK)
-        st, msg = c.space_status(names, ["hobly"])
+        spaces = c.parse_spaces('info\n[{"id": "1", "name": "CCD-Org"}, {"id": "57d8", "name": "Martel Cloud Creations"}]')
+        self.assertEqual([s["name"] for s in spaces], ["CCD-Org", "Martel Cloud Creations"])
+        self.assertEqual(c.space_status(spaces, ["57d8"])[0], c.OK)                    # po id - odporne na zmiane nazwy
+        self.assertEqual(c.space_status(spaces, ["martel cloud creations"])[0], c.OK)  # po nazwie tez
+        st, msg = c.space_status(spaces, ["hobly"])
         self.assertEqual(st, c.WARN)
         self.assertIn("hobly", msg)
         self.assertEqual(c.parse_spaces("no json"), [])
